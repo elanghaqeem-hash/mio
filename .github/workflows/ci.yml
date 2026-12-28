@@ -80,6 +80,9 @@ jobs:
       - name: Runtime calibration revocation regression
         run: node --import tsx scripts/benchmarks/mio-runtime-revocation-check.ts
 
+      - name: Directory publication barrier regression
+        run: node --import tsx scripts/benchmarks/mio-directory-publication-check.ts
+
       - name: Lint
         run: npm run lint
 
