@@ -33,7 +33,18 @@ Six call sites now use it:
 
 ## No gate was opened
 
-`CHECKPOINT_DURABILITY_UNSUPPORTED_WINDOWS` is unchanged and `ExclusiveNodeCheckpointRuntime` still refuses win32 before touching disk. The production admission verdict of PRV-11.04 stays **NO-GO**. In `windows-durability-probe.ts` the publication step remains **outside** the required set; its result is now reported as `REACHED` or `UNREACHED` instead of being silently dropped. Promoting it to a required step is a separate reviewed decision that needs CI evidence on the supported Node version first.
+`CHECKPOINT_DURABILITY_UNSUPPORTED_WINDOWS` is unchanged and `ExclusiveNodeCheckpointRuntime` still refuses win32 before touching disk. The production admission verdict of PRV-11.04 stays **NO-GO**.
+
+### Publication step promoted to required
+
+`directory-open-and-fsync-publication` is now a **required** step of `windows-durability-probe.ts`, on this evidence:
+
+- windows-latest, Node 22.16.0 — CI run 52331390810: all six steps pass, barrier reached
+- Windows 11, Node 26.13.0 — same access matrix, barrier reached
+
+The probe also pins the expected step list by name and order, so a renamed, reordered or missing step fails with `MIO_WINDOWS_PROBE_STEPS_UNEXPECTED` instead of silently shrinking the required set.
+
+This strengthens a file-primitive check only. It does **not** admit Windows production mutations, does not claim durability, and does not alter any gate. If a future runner image cannot reach the barrier, the workflow is meant to go red.
 
 ## Not proven
 
