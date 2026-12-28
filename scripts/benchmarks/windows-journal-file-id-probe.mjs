@@ -3,11 +3,10 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import assert from 'node:assert/strict';
+import {fileIdentity as identity,devComparable,sameFile as equal} from './windows-file-identity.mjs';
 const root=fs.mkdtempSync(path.join(os.tmpdir(),'mio-file-id-'));
 const target=path.join(root,'journal'), replacement=path.join(root,'replacement'), moved=path.join(root,'original');
 let fd;
-const identity=s=>({dev:s.dev,ino:s.ino});
-const equal=(a,b)=>a.ino!==0n&&b.ino!==0n&&a.dev===b.dev&&a.ino===b.ino;
 try {
   fs.writeFileSync(target,'original',{flag:'wx'});
   fs.writeFileSync(replacement,'replacement',{flag:'wx'});
@@ -22,7 +21,10 @@ try {
     lstatDev:String(before.dev),lstatIno:String(before.ino),
     fstatDev:String(held.dev),fstatIno:String(held.ino),
     otherDev:String(other.dev),otherIno:String(other.ino),
-    lstatInoUnavailable:before.ino===0n,fstatInoUnavailable:held.ino===0n}));
+    lstatInoUnavailable:before.ino===0n,fstatInoUnavailable:held.ino===0n,
+    // When false, this runtime exposes no device id on one side, so the comparison
+    // below rests on the file index alone and cross-volume distinction is unverified.
+    pathnameDeviceIdComparable:devComparable(before,held)}));
   assert.ok(equal(before,held),'pathname/handle identity unavailable or inconsistent');
   assert.ok(!equal(held,other)&&other.ino!==0n,'distinct file identity unavailable');
   let outcome;
@@ -35,5 +37,7 @@ try {
     assert.equal(fs.readFileSync(fd,'utf8'),'original');
     outcome='replacement_detected';
   }
-  console.log(JSON.stringify({platform:process.platform,node:process.version,outcome,productionDurability:false,nativeWin32HandleVerified:false}));
+  console.log(JSON.stringify({platform:process.platform,node:process.version,outcome,
+    productionDurability:false,nativeWin32HandleVerified:false,
+    crossVolumeIdentityVerified:false}));
 } finally {if(fd!==undefined)fs.closeSync(fd);fs.rmSync(root,{recursive:true,force:true});}
