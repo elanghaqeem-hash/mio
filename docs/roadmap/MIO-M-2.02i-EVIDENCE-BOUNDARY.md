@@ -12,7 +12,7 @@ No prompts, answers, passwords, file paths or personal identifiers are recorded 
 | :--- | :--- | :--- |
 | Ledger status | `active(model)` turns false; `lastRevocationMs(model)` returns the revocation timestamp. Per model only — revoking one model leaves every other profile active. | Yes |
 | Router profile selection | `activeProfiles(profiles)` withholds revoked models from the list handed to the adaptive router. A caller that skips this helper and passes raw profiles is **not** protected. | Yes, when the helper is used |
-| Already-running service | `NativeDesktopChatService` captures `calibratedModels` in its constructor as a readonly field. A revocation recorded afterwards cannot reach that instance. The operator must call `service.stop()`. | **No** |
+| Already-running service | `NativeDesktopChatService` captures `calibratedModels` in its constructor as a readonly field. At this stage a revocation recorded afterwards cannot reach that instance; the operator must call `service.stop()`. **Closed in M-2.02j**, which re-checks the ledger before every turn — see `MIO-M-2.02j-RUNTIME-REVOCATION.md`. | No at this stage |
 
 `createReviewedNativeChatService` accepts an optional in-memory `evidence` ledger. When supplied, the acceptance is recorded as a receipt and a dossier whose `verifiedAtMs` is at or before the latest revocation is refused with `MIO_CALIBRATION_PROFILE_REVOKED`, so a stale dossier cannot resurrect a revoked profile. A dossier reviewed *after* the revocation is a new operator authorization and is accepted. Without `evidence` the seam behaves exactly as in M-2.02h, so the standard desktop chat path is unchanged.
 
