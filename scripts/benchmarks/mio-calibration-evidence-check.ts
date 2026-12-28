@@ -104,4 +104,6 @@ console.log(JSON.stringify({stage:'M-2.02i',auditChain:'pass',revocation:'pass',
   ordering:'pass',profileSeparation:'pass',receiptLimit:128,snapshotIsolation:'pass',
   staleDossierAfterRevocationDenied:true,
   unauthorizedApprovalDenied:true,durableStorage:false,authenticatedOperator:false,
-  runningServiceStoppedByRevocation:false}));
+  // Scope note, not a capability claim: the runtime gate is exercised by
+  // mio-runtime-revocation-check.ts (M-2.02j), not by this stage.
+  runningServiceGateCoveredHere:false}));
