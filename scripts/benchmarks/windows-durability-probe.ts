@@ -69,10 +69,10 @@ try {
     check(flushAccessMatrix.directoryReadWrite === 'ok', 'directory flush refused a write-access handle');
     check(flushAccessMatrix.fileReadWrite === 'ok', 'file flush refused a write-access handle');
   });
-  // A write-access handle makes the publication barrier executable. Reaching it is
-  // NOT proof of durability: FlushFileBuffers returning success says nothing about
-  // power-loss behaviour on the target storage, and the production admission gate
-  // stays closed.
+  // A write-access handle makes the publication barrier executable, and since
+  // PRV-11.04n this step is required. Reaching it is NOT proof of durability:
+  // FlushFileBuffers returning success says nothing about power-loss behaviour on
+  // the target storage, and the production admission gate stays closed.
   step('directory-open-and-fsync-publication', () => {
     const fd = fs.openSync(root, fs.constants.O_RDWR);
     try { fs.fsyncSync(fd); } finally { fs.closeSync(fd); }
@@ -80,22 +80,32 @@ try {
 } finally {
   fs.rmSync(root, { recursive: true, force: true });
 }
-const publication = steps.find(s => s.name === 'directory-open-and-fsync-publication');
+const STEP_NAMES = [
+  'exclusive-create-and-file-fsync',
+  'file-reopen-and-content-integrity',
+  'atomic-same-volume-rename-after-file-fsync',
+  'replace-existing-checkpoint-on-same-volume',
+  'flush-requires-write-access-handle',
+  // Required since PRV-11.04n: reached on windows-latest with Node 22.16.0 (CI run
+  // 52331390810) and on Windows 11 with Node 26.13.0. Reaching the barrier is a
+  // file-primitive result only; it is NOT power-loss durability and does not admit
+  // Windows production mutations.
+  'directory-open-and-fsync-publication',
+] as const;
 const result = { platform: process.platform, arch: process.arch, node: process.version, steps,
   flushAccessMatrix, powerLossDurability: false, productionAdmission: 'DENIED' };
 console.log('MIO WINDOWS FS CONFORMANCE', JSON.stringify(result));
 if (process.platform !== 'win32') {
   console.error('MIO_WINDOWS_PROBE_REQUIRES_NATIVE_WIN32');
   process.exitCode = 1;
+} else if (steps.length !== STEP_NAMES.length ||
+  STEP_NAMES.some((name, index) => steps[index]?.name !== name)) {
+  // A renamed, reordered or missing step must not silently shrink the required set.
+  console.error('MIO_WINDOWS_PROBE_STEPS_UNEXPECTED');
+  process.exitCode = 1;
+} else if (steps.some(s => !s.pass)) {
+  console.error('MIO_WINDOWS_FILE_PRIMITIVES_UNSAFE');
+  process.exitCode = 1;
 } else {
-  // The publication barrier stays out of the required set until CI evidence on the
-  // supported Node version shows it reliably reached; its result is reported either
-  // way. Promotion to required is a separate reviewed step.
-  const required = steps.filter(s => s.name !== 'directory-open-and-fsync-publication');
-  if (required.length !== 5 || required.some(s => !s.pass)) {
-    console.error('MIO_WINDOWS_FILE_PRIMITIVES_UNSAFE');
-    process.exitCode = 1;
-  } else {
-    console.log(`MIO WINDOWS PROBE: file-level primitives verified; directory publication barrier ${publication?.pass ? 'REACHED' : 'UNREACHED'}; crash and power-loss durability remains UNVERIFIED`);
-  }
+  console.log('MIO WINDOWS PROBE: file-level primitives verified including the directory publication barrier; crash and power-loss durability remains UNVERIFIED');
 }
