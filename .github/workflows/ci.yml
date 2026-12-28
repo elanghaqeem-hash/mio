@@ -74,6 +74,9 @@ jobs:
       - name: Local multi-run benchmark repeatability regression
         run: node --import tsx scripts/benchmarks/mio-local-repeatability-check.ts
 
+      - name: Calibration evidence boundary regression
+        run: node --import tsx scripts/benchmarks/mio-calibration-evidence-check.ts
+
       - name: Lint
         run: npm run lint
 
