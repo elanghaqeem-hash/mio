@@ -26,14 +26,25 @@ export class NativeDesktopChatService {
  private stopped=false;
  private readonly active=new Set<AbortController>();
  private readonly metrics=new MioNativeInferenceMetrics();
+ /** M-2.02j: an opt-in authorization check consulted before every turn, so an
+  * operator revocation reaches a service that already captured its profile.
+  * Trusted main-process callers supply it; the standard desktop path does not.
+  */
  constructor(private readonly transport:typeof fetch=fetch,private readonly timeoutMs=120000,private readonly hardware:()=>LocalHardwareSnapshot=readNativeHardwareSnapshot,
- private readonly calibratedModels?:readonly CalibratedLocalModel[]){
+ private readonly calibratedModels?:readonly CalibratedLocalModel[],
+ private readonly authorizeCalibration?:()=>boolean){
   if(!Number.isSafeInteger(timeoutMs)||timeoutMs<1||timeoutMs>120000)throw Error('MIO_DESKTOP_NATIVE_TIMEOUT_INVALID');
  }
  async chat(request:unknown):Promise<NativeDesktopChatResult>{
   if(this.stopped)return {success:false,error:'MIO_DESKTOP_NATIVE_STOPPED'};
   if(!validateNativeDesktopChatRequest(request))return {success:false,error:'MIO_DESKTOP_NATIVE_REQUEST_INVALID'};
   if(this.active.size>0)return {success:false,error:'MIO_DESKTOP_NATIVE_BUSY'};
+  // Fail closed: a gate that throws denies the turn rather than allowing it.
+  if(this.authorizeCalibration!==undefined){
+   let authorized=false;
+   try{authorized=this.authorizeCalibration()===true;}catch{authorized=false;}
+   if(!authorized)return {success:false,error:'MIO_CALIBRATION_PROFILE_REVOKED'};
+  }
   let allowed=false;
   let hardwareError='MIO_HARDWARE_UNKNOWN';
   let snapshot:LocalHardwareSnapshot;

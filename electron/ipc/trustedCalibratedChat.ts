@@ -5,8 +5,10 @@ import { reviewLocalCalibration, type LocalCalibrationReview } from '../../src/i
 import type { NativeCalibrationEvidenceLedger } from './nativeCalibrationEvidence';
 /** Explicitly supply a reviewed dossier; no default activation or persistence.
  * `evidence` is optional and in-memory only: when supplied the acceptance is recorded as an
- * M-2.02i receipt and a model revoked in that ledger is withheld from this construction.
- * A service constructed earlier keeps its profile; revocation does not stop it.
+ * M-2.02i receipt, a model revoked in that ledger is withheld from this construction, and
+ * (M-2.02j) the returned service re-checks that ledger before every turn, so a later
+ * revocation denies the next turn instead of only the next construction. A turn already in
+ * flight is not interrupted: use `service.stop()` for that.
  */
 export function createReviewedNativeChatService(
  review:LocalCalibrationReview,
@@ -23,5 +25,6 @@ export function createReviewedNativeChatService(
   ledger.recordAcceptedReview(review,nowMs);
  }
  return new NativeDesktopChatService(opts?.transport??fetch,opts?.timeoutMs??120000,
-  opts?.hardware??readNativeHardwareSnapshot,[validated]);
+  opts?.hardware??readNativeHardwareSnapshot,[validated],
+  ledger?()=>ledger.active(validated.model):undefined);
 }
