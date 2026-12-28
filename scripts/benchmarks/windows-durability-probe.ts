@@ -12,6 +12,7 @@ type ProbeStep = { name: string; pass: boolean; error?: string };
 const check = (yes: unknown, reason: string): void => { if (!yes) throw Error(reason); };
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'mio-win-fs-probe-'));
 const steps: ProbeStep[] = [];
+let flushAccessMatrix: Record<string, string> | null = null;
 function step(name: string, run: () => void): void {
   try { run(); steps.push({ name, pass: true }); }
   catch (error) {
@@ -46,26 +47,55 @@ try {
     fs.renameSync(path.join(root, 'checkpoint.replace'), path.join(root, 'checkpoint.json'));
     check(fs.readFileSync(path.join(root, 'checkpoint.json'), 'utf8') === 'checkpoint-v2', 'replacement failed');
   });
-  // This currently fails with EPERM on Windows Node CI. Its failure MUST NOT
-  // be treated as proof of durability or silently suppressed in production.
+  // PRV-11.04n: the historical EPERM here was an access-mode fault, not a platform
+  // limit. Windows FlushFileBuffers needs a handle with write access, so an
+  // O_RDONLY handle is refused for a directory AND for a plain file alike. Record
+  // the matrix as evidence rather than asserting a remembered behaviour.
+  step('flush-requires-write-access-handle', () => {
+    const tryFlush = (target: string, flag: number): string => {
+      let fd: number;
+      try { fd = fs.openSync(target, flag); }
+      catch (error) { return `open:${(error as NodeJS.ErrnoException).code ?? 'ERROR'}`; }
+      try { fs.fsyncSync(fd); return 'ok'; }
+      catch (error) { return `fsync:${(error as NodeJS.ErrnoException).code ?? 'ERROR'}`; }
+      finally { fs.closeSync(fd); }
+    };
+    flushAccessMatrix = {
+      directoryReadOnly: tryFlush(root, fs.constants.O_RDONLY),
+      directoryReadWrite: tryFlush(root, fs.constants.O_RDWR),
+      fileReadOnly: tryFlush(path.join(root, 'checkpoint.json'), fs.constants.O_RDONLY),
+      fileReadWrite: tryFlush(path.join(root, 'checkpoint.json'), fs.constants.O_RDWR),
+    };
+    check(flushAccessMatrix.directoryReadWrite === 'ok', 'directory flush refused a write-access handle');
+    check(flushAccessMatrix.fileReadWrite === 'ok', 'file flush refused a write-access handle');
+  });
+  // A write-access handle makes the publication barrier executable. Reaching it is
+  // NOT proof of durability: FlushFileBuffers returning success says nothing about
+  // power-loss behaviour on the target storage, and the production admission gate
+  // stays closed.
   step('directory-open-and-fsync-publication', () => {
-    const fd = fs.openSync(root, fs.constants.O_RDONLY);
+    const fd = fs.openSync(root, fs.constants.O_RDWR);
     try { fs.fsyncSync(fd); } finally { fs.closeSync(fd); }
   });
 } finally {
   fs.rmSync(root, { recursive: true, force: true });
 }
-const result = { platform: process.platform, arch: process.arch, node: process.version, steps };
+const publication = steps.find(s => s.name === 'directory-open-and-fsync-publication');
+const result = { platform: process.platform, arch: process.arch, node: process.version, steps,
+  flushAccessMatrix, powerLossDurability: false, productionAdmission: 'DENIED' };
 console.log('MIO WINDOWS FS CONFORMANCE', JSON.stringify(result));
 if (process.platform !== 'win32') {
   console.error('MIO_WINDOWS_PROBE_REQUIRES_NATIVE_WIN32');
   process.exitCode = 1;
 } else {
+  // The publication barrier stays out of the required set until CI evidence on the
+  // supported Node version shows it reliably reached; its result is reported either
+  // way. Promotion to required is a separate reviewed step.
   const required = steps.filter(s => s.name !== 'directory-open-and-fsync-publication');
-  if (required.length !== 4 || required.some(s => !s.pass)) {
+  if (required.length !== 5 || required.some(s => !s.pass)) {
     console.error('MIO_WINDOWS_FILE_PRIMITIVES_UNSAFE');
     process.exitCode = 1;
   } else {
-    console.log('MIO WINDOWS PROBE: file-level primitives verified; directory publication / crash durability remains UNVERIFIED');
+    console.log(`MIO WINDOWS PROBE: file-level primitives verified; directory publication barrier ${publication?.pass ? 'REACHED' : 'UNREACHED'}; crash and power-loss durability remains UNVERIFIED`);
   }
 }
