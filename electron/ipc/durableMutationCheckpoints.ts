@@ -7,6 +7,7 @@
 import * as fs from 'fs';
 import * as path from 'path';
 import * as crypto from 'crypto';
+import { publishDirectory } from '../../src/observability/DurableDirectoryPublication';
 
 export type DesktopCheckpointState = 'PREPARED' | 'EXECUTING' | 'COMMITTED' | 'UNCERTAIN';
 export type DesktopRecoveryDecision = 'NO_ACTION' | 'MANUAL_REVIEW_REQUIRED' | 'NOT_STARTED_REVIEW';
@@ -83,9 +84,9 @@ export class DesktopDurableMutationCheckpoints {
       fs.closeSync(file);
       file = undefined;
       fs.renameSync(tmp, filename);
-      // Fail closed if directory durability cannot be confirmed.
-      const dir = fs.openSync(this.folder, 'r');
-      try { fs.fsyncSync(dir); } finally { fs.closeSync(dir); }
+      // Fail closed if directory durability cannot be confirmed. The access mode is
+      // platform-dependent: Windows refuses to flush a handle without write access.
+      publishDirectory(this.folder);
     } catch (error) {
       if (file !== undefined) { try { fs.closeSync(file); } catch { /* preserve original failure */ } }
       try { fs.unlinkSync(tmp); } catch { /* temp may already be renamed */ }

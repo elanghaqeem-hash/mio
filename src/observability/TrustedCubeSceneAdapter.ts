@@ -10,6 +10,7 @@ import type { Mio3DScene, Mio3DObject } from '../types/creative';
 import { createCubeMesh, validateMeshTopology } from '../modes/studio3d/modeling/MeshTopology';
 import { diagnoseMeshTopology } from '../modes/studio3d/modeling/MeshTopologyDiagnostics';
 import type { TrustedCreativeAdapter, TrustedCreativeCommand } from './TrustedNodeCreativeExecutor';
+import { publishDirectory } from './DurableDirectoryPublication';
 
 const TEMPLATE = 'primitive_cube_v1';
 const O_NOFOLLOW = fs.constants.O_NOFOLLOW ?? 0;
@@ -103,8 +104,7 @@ export class TrustedCubeSceneAdapter implements TrustedCreativeAdapter {
     } finally {
       fs.closeSync(handle);
     }
-    const dir = fs.openSync(folder, fs.constants.O_RDONLY | O_NOFOLLOW);
-    try { fs.fsyncSync(dir); } finally { fs.closeSync(dir); }
+    publishDirectory(folder);
     // Existence and exact content validated after write; failure remains ambiguous.
     const stat = fs.lstatSync(target);
     if (!stat.isFile() || stat.isSymbolicLink() || stat.size !== bytes.length) error('TRUSTED_3D_PERSISTENCE_UNCERTAIN');

@@ -8,6 +8,7 @@ import * as crypto from 'node:crypto';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import type { MioCheckpointStorage } from './MioCheckpointPersistence';
+import { publishDirectory } from './DurableDirectoryPublication';
 
 const ID = /^[A-Za-z0-9_.:-]{1,200}$/;
 const MAX_BYTES = 256 * 1024;
@@ -70,8 +71,7 @@ export class NodeFileCheckpointStorage implements MioCheckpointStorage {
       fs.closeSync(handle);
       handle = undefined;
       fs.renameSync(temp, filename);
-      const directoryHandle = fs.openSync(this.directory, fs.constants.O_RDONLY | O_NOFOLLOW);
-      try { fs.fsyncSync(directoryHandle); } finally { fs.closeSync(directoryHandle); }
+      publishDirectory(this.directory);
     } catch (error) {
       if (handle !== undefined) { try { fs.closeSync(handle); } catch { /* preserve original */ } }
       try { fs.unlinkSync(temp); } catch { /* already renamed or absent */ }

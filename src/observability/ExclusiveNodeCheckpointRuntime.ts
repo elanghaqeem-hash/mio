@@ -9,6 +9,7 @@ import * as path from 'node:path';
 import { MioCheckpointPersistence } from './MioCheckpointPersistence';
 import { PersistentMutationCheckpointGate, type MioMutationCheckpointGate, type MutationCheckpointIdentity } from './PersistentMutationCheckpointGate';
 import { NodeFileCheckpointStorage } from './NodeFileCheckpointStorage';
+import { publishDirectory } from './DurableDirectoryPublication';
 
 export interface ExclusiveNodeCheckpointRuntime {
   readonly gate: MioMutationCheckpointGate;
@@ -42,8 +43,7 @@ export function createExclusiveNodeCheckpointRuntime(userDataRoot: string): Excl
   try {
     fs.writeFileSync(fd, JSON.stringify({ version: 1, pid: process.pid, createdAt: new Date().toISOString() }));
     fs.fsyncSync(fd);
-    const directoryFd = fs.openSync(path.dirname(lockPath), 'r');
-    try { fs.fsyncSync(directoryFd); } finally { fs.closeSync(directoryFd); }
+    publishDirectory(path.dirname(lockPath));
     // The lock is acquired before any checkpoint is loaded or mutation admitted.
     const underlying = new PersistentMutationCheckpointGate(new MioCheckpointPersistence(storage));
     const pending = new Set<string>();
@@ -93,6 +93,5 @@ export function createExclusiveNodeCheckpointRuntime(userDataRoot: string): Excl
 }
 
 function syncDirectory(directory: string): void {
-  const descriptor = fs.openSync(directory, 'r');
-  try { fs.fsyncSync(descriptor); } finally { fs.closeSync(descriptor); }
+  publishDirectory(directory);
 }
