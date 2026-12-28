@@ -15,6 +15,14 @@ try {
   fd=fs.openSync(target,'r');
   const held=identity(fs.fstatSync(fd,{bigint:true}));
   const other=identity(fs.lstatSync(replacement,{bigint:true}));
+  // Emit the compared values before asserting: a bare exit code cannot distinguish an
+  // unavailable file index (ino 0) from two genuinely inconsistent identities.
+  console.log(JSON.stringify({diagnosis:'file-identity-inputs',platform:process.platform,
+    node:process.version,tmpdirRoot:path.parse(os.tmpdir()).root,
+    lstatDev:String(before.dev),lstatIno:String(before.ino),
+    fstatDev:String(held.dev),fstatIno:String(held.ino),
+    otherDev:String(other.dev),otherIno:String(other.ino),
+    lstatInoUnavailable:before.ino===0n,fstatInoUnavailable:held.ino===0n}));
   assert.ok(equal(before,held),'pathname/handle identity unavailable or inconsistent');
   assert.ok(!equal(held,other)&&other.ino!==0n,'distinct file identity unavailable');
   let outcome;
