@@ -99,6 +99,17 @@ function main(): void {
   check(prepared.ok && prepared.prepared.name === 'ink.png', 'the file name becomes the asset name');
   check(prepareImageAssetImport({ fileName: '   ', bytes: PNG }).ok, 'a blank file name still imports');
 
+  // The fixture the manual protocol tells an operator to import. Checking it here means the test
+  // data for that protocol cannot rot: if the committed PNG ever stopped passing the real import
+  // path, the protocol would be asking someone to verify with a file the app would refuse.
+  const fixturePath = 'docs/roadmap/fixtures/mio-ac06-placement.png';
+  const fixture = new Uint8Array(fs.readFileSync(path.resolve(fixturePath)));
+  check(sniffImageMediaType(fixture) === 'image/png', 'the committed placement fixture is a real PNG');
+  const fixtureImport = prepareImageAssetImport({ fileName: 'mio-ac06-placement.png', bytes: fixture, declaredType: 'image/png' });
+  check(fixtureImport.ok, 'the placement fixture passes the real import path');
+  check(fixtureImport.ok && fixtureImport.prepared.mediaType === 'image/png', 'it is imported as a PNG');
+  check(fixtureImport.ok && fixtureImport.prepared.declaredTypeMismatch === undefined, 'its name and its bytes agree');
+
   if (!prepared.ok) { console.error('MIO_IMAGE_ASSET_IMPORT_BROKEN'); process.exitCode = 1; return; }
 
   // End to end: import, register, and attach to a layer.
