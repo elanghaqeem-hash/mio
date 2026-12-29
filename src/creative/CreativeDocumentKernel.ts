@@ -1,4 +1,5 @@
 import type {
+  CreativeAssetReference,
   CreativeCommand,
   CreativeCommandEnvelope,
   CreativeDocument,
@@ -6,6 +7,44 @@ import type {
   CreativeNode,
   CreativeOperationRecord,
 } from '../types/creativeDocument';
+
+/**
+ * An embedded asset is a data URL held inside the document, and the document is serialized whole on
+ * every autosave. Without a bound, one pasted image would make every later save carry it. Large
+ * sources belong in the project store as `source: 'project'`, which keeps a reference instead.
+ */
+export const MAX_EMBEDDED_ASSET_CHARS = 8 * 1024 * 1024;
+const MAX_ASSET_ID_LENGTH = 256;
+
+/** Returns the reasons this asset record is unusable, so both the validator and the commands that
+ * write one refuse it for the same stated reason rather than two divergent ones. */
+export const creativeAssetErrors = (assetId: string, asset: CreativeAssetReference | undefined): string[] => {
+  const errors: string[] = [];
+  if (!asset || typeof asset !== 'object') return [`Asset ${assetId} is not a record.`];
+  // The key and the record must agree, or a lookup by id would reach a different asset than a scan
+  // of the values, and node references resolve through the key.
+  if (asset.id !== assetId) errors.push(`Asset ${assetId} is stored under a key that does not match its id ${asset.id}.`);
+  if (typeof asset.id !== 'string' || !asset.id.trim() || asset.id.length > MAX_ASSET_ID_LENGTH) errors.push(`Asset ${assetId} needs an id of 1 to ${MAX_ASSET_ID_LENGTH} characters.`);
+  if (typeof asset.name !== 'string' || !asset.name.trim()) errors.push(`Asset ${assetId} needs a name.`);
+  if (typeof asset.mediaType !== 'string' || !/^[\w.+-]+\/[\w.+-]+$/.test(asset.mediaType)) errors.push(`Asset ${assetId} needs a media type of the form type/subtype.`);
+  switch (asset.source) {
+    // A project asset is a reference, so it must name the asset it refers to; nothing here can
+    // check that the project still holds it, and this validator deliberately does not pretend to.
+    case 'project':
+      if (typeof asset.projectAssetId !== 'string' || !asset.projectAssetId.trim()) errors.push(`Asset ${assetId} is a project asset and needs a projectAssetId.`);
+      break;
+    case 'embedded':
+      if (typeof asset.uri !== 'string' || !asset.uri.startsWith('data:')) errors.push(`Asset ${assetId} is embedded and needs a data URI.`);
+      else if (asset.uri.length > MAX_EMBEDDED_ASSET_CHARS) errors.push(`Asset ${assetId} embeds ${asset.uri.length} characters, above the ${MAX_EMBEDDED_ASSET_CHARS} limit; store it as a project asset instead.`);
+      break;
+    case 'external':
+      if (typeof asset.uri !== 'string' || !asset.uri.trim()) errors.push(`Asset ${assetId} is external and needs a uri.`);
+      break;
+    default:
+      errors.push(`Asset ${assetId} has an unknown source.`);
+  }
+  return errors;
+};
 
 interface HistoryEntry {
   forward: CreativeCommand;
@@ -69,6 +108,17 @@ export const validateCreativeDocument = (document: CreativeDocument): CreativeDo
     for (const assetId of node.assetReferenceIds ?? []) {
       if (!document.assets[assetId]) errors.push(`Node ${node.id} references missing asset ${assetId}.`);
     }
+  }
+
+  // Assets were validated only as targets of a node reference, never as records in their own right,
+  // so a malformed one passed as long as nothing pointed at it.
+  const referencedAssetIds = new Set(Object.values(document.nodes).flatMap((node) => node.assetReferenceIds ?? []));
+  for (const [assetId, asset] of Object.entries(document.assets ?? {})) {
+    errors.push(...creativeAssetErrors(assetId, asset));
+    // Not an error: a workspace may hold a source before a layer uses it, and removing the last
+    // layer that used one should not invalidate the document. It is worth saying out loud, though,
+    // because an embedded orphan is weight that every save carries for nothing.
+    if (!referencedAssetIds.has(assetId)) warnings.push(`Asset ${assetId} is registered but no node references it.`);
   }
 
   const visited = new Set<string>();
@@ -187,6 +237,16 @@ export class CreativeDocumentKernel {
         if ('timeline' in command.changes) changes.timeline = this.document.timeline ? clone(this.document.timeline) : null;
         return { type: 'document.update', changes } as CreativeCommand;
       }
+      case 'asset.register': return { type: 'asset.remove', assetId: command.asset.id };
+      case 'asset.update': {
+        const asset = this.requireAsset(command.assetId);
+        const changes: Record<string, unknown> = {};
+        // Record the absence of a key as undefined, so undoing an update that ADDED a field removes
+        // it again rather than leaving it behind.
+        for (const key of Object.keys(command.changes)) changes[key] = clone(asset[key as keyof CreativeAssetReference]);
+        return { type: 'asset.update', assetId: command.assetId, changes } as CreativeCommand;
+      }
+      case 'asset.remove': return { type: 'asset.register', asset: clone(this.requireAsset(command.assetId)) };
       case 'batch': {
         const sandbox = new CreativeDocumentKernel(this.snapshot());
         const inverses: CreativeCommand[] = [];
@@ -243,6 +303,43 @@ export class CreativeDocumentKernel {
         Object.assign(this.document, changes);
         return;
       }
+      case 'asset.register': {
+        const asset = command.asset;
+        if (!asset || typeof asset !== 'object' || typeof asset.id !== 'string') throw new Error('Asset registration needs an asset with an id.');
+        // A document migrated from a legacy shape may arrive without the map at all.
+        this.document.assets ??= {};
+        if (this.document.assets[asset.id]) throw new Error(`Asset ${asset.id} already exists.`);
+        // Refuse with the specific reason here rather than letting the post-apply validation roll
+        // the command back with a generic rejection: the caller should learn which field is wrong.
+        const errors = creativeAssetErrors(asset.id, asset);
+        if (errors.length) throw new Error(`Asset registration rejected: ${errors.join(' ')}`);
+        this.document.assets[asset.id] = clone(asset);
+        return;
+      }
+      case 'asset.update': {
+        const asset = this.requireAsset(command.assetId);
+        const next = { ...clone(asset), ...clone(command.changes), id: asset.id };
+        const errors = creativeAssetErrors(asset.id, next as CreativeAssetReference);
+        if (errors.length) throw new Error(`Asset update rejected: ${errors.join(' ')}`);
+        // Assign over the stored record so a change that sets a key to undefined removes it, which
+        // is what an undo of an added field needs.
+        const writable = asset as unknown as Record<string, unknown>;
+        for (const key of Object.keys(command.changes)) {
+          const value = (command.changes as Record<string, unknown>)[key];
+          if (value === undefined) delete writable[key];
+          else writable[key] = clone(value);
+        }
+        return;
+      }
+      case 'asset.remove': {
+        this.requireAsset(command.assetId);
+        // Fail closed. Post-apply validation would also catch the dangling reference and roll back,
+        // but naming the layers that still use the asset tells the caller what to do about it.
+        const holders = Object.values(this.document.nodes).filter((node) => (node.assetReferenceIds ?? []).includes(command.assetId)).map((node) => node.id);
+        if (holders.length) throw new Error(`Asset ${command.assetId} is still referenced by ${holders.join(', ')}.`);
+        delete this.document.assets[command.assetId];
+        return;
+      }
       case 'batch': command.commands.forEach((nested) => this.apply(nested)); return;
     }
   }
@@ -251,5 +348,11 @@ export class CreativeDocumentKernel {
     const node = this.document.nodes[nodeId];
     if (!node) throw new Error(`Node ${nodeId} does not exist.`);
     return node;
+  }
+
+  private requireAsset(assetId: string): CreativeAssetReference {
+    const asset = this.document.assets?.[assetId];
+    if (!asset) throw new Error(`Asset ${assetId} does not exist.`);
+    return asset;
   }
 }

@@ -104,6 +104,11 @@ export type CreativeCommand =
   | { type: 'node.reorder'; nodeId: string; parentId: string | null; index: number }
   | { type: 'selection.set'; nodeIds: string[]; primaryNodeId: string | null }
   | { type: 'document.update'; changes: { name?: string; metadata?: Record<string, unknown>; timeline?: CreativeTimelineModel | null } }
+  /** Assets were declared and validated against, but nothing could put one in a document, so a
+   * layer with `assetReferenceIds` could never be persisted. These are the missing operations. */
+  | { type: 'asset.register'; asset: CreativeAssetReference }
+  | { type: 'asset.update'; assetId: string; changes: Partial<Omit<CreativeAssetReference, 'id'>> }
+  | { type: 'asset.remove'; assetId: string }
   | { type: 'batch'; commands: CreativeCommand[] };
 
 export interface CreativeCommandEnvelope {
