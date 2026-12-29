@@ -1,9 +1,10 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowDown, ArrowUp, Circle, Copy, Download, Eye, EyeOff, ImagePlus, Lock, Palette, Square, Trash2, Type, Unlock } from 'lucide-react';
 import { MioGraphicDocument, GraphicLayer } from '../../types/creative';
 import { ExportManager } from '../../project/ExportManager';
 import { exportPosterBundleFromCanvas } from '../../creative/PosterBundleExportService';
 import { prepareImageAssetImport } from '../../creative/ImageAssetImport';
+import { planRasterLayerSources } from '../../creative/RasterLayerRender';
 import { eventBus } from '../../core/EventBus';
 import { useCreativeStudioDocument } from '../../creative/useCreativeStudioDocument';
 import { CreativeWorkspaceToolbar } from '../../components/creative/CreativeWorkspaceToolbar';
@@ -25,6 +26,8 @@ const INITIAL_GRAPHIC_DOCUMENT: MioGraphicDocument = {
 
 export const GraphicStudioView: React.FC = () => {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  // Decoded layer sources, kept by their data URL so two layers sharing one asset decode once.
+  const [rasterImages, setRasterImages] = useState<Record<string, HTMLImageElement>>({});
   const workspace = useCreativeStudioDocument<MioGraphicDocument>('MIO_Graphic.mioart', INITIAL_GRAPHIC_DOCUMENT);
   const { state: documentData, setState: setDocumentData } = workspace;
   const [selectedLayerIds, setSelectedLayerIds] = useState<string[]>(['layer_title']);
@@ -69,6 +72,28 @@ export const GraphicStudioView: React.FC = () => {
   const onCanvasPointerUp = (event: React.PointerEvent<HTMLCanvasElement>) => { if(penDragPointId){setPenDragPointId('');setPenDragOrigin(null);} dragSessionRef.current=null; setActiveBezierHandle(null); resizeSessionRef.current=null; rotationSessionRef.current=null; groupResizeSessionRef.current=null; setSmartGuides([]); if(event.currentTarget.hasPointerCapture(event.pointerId))event.currentTarget.releasePointerCapture(event.pointerId); };
   useEffect(()=>{const handler=(event:KeyboardEvent)=>{if(event.key==='Escape'&&activePenLayerId){setDocumentData(previous=>finishGraphicPenPath(previous,activePenLayerId,false));clearPenSession();return;}if(!selectedLayerIds.length||!['ArrowLeft','ArrowRight','ArrowUp','ArrowDown'].includes(event.key))return; const step=event.shiftKey?10:1; const dx=event.key==='ArrowLeft'?-step:event.key==='ArrowRight'?step:0; const dy=event.key==='ArrowUp'?-step:event.key==='ArrowDown'?step:0; event.preventDefault();setDocumentData(previous=>nudgeGraphicLayers(previous,selectedLayerIds,dx,dy));};window.addEventListener('keydown',handler);return()=>window.removeEventListener('keydown',handler);},[selectedLayerIds,setDocumentData,activePenLayerId]);
 
+  // What each raster layer has to draw, decided from the document rather than in the render loop.
+  const rasterPlan = useMemo(() => planRasterLayerSources(workspace.document, documentData.layers), [workspace.document, documentData.layers]);
+  const rasterByLayer = useMemo(() => new Map(rasterPlan.map((entry) => [entry.layerId, entry])), [rasterPlan]);
+
+  /**
+   * Decoding is asynchronous while the render loop is not, so images are decoded here and kept by
+   * their source. A newly decoded image lands in state, which redraws the canvas.
+   */
+  useEffect(() => {
+    let cancelled = false;
+    for (const entry of rasterPlan) {
+      if (entry.state !== 'ready' || rasterImages[entry.dataUrl]) continue;
+      const image = new Image();
+      image.onload = () => { if (!cancelled) setRasterImages((previous) => previous[entry.dataUrl] ? previous : { ...previous, [entry.dataUrl]: image }); };
+      // A payload that passed every check and still will not decode is a real failure, not an empty
+      // layer: say so rather than leave the operator with a blank area.
+      image.onerror = () => { if (!cancelled) eventBus.emit('ACTIVITY_LOG', { timestamp: activityTimestamp(), message: `Layer ${entry.layerId} has a source that could not be decoded`, mode: 'GRAPHIC' }); };
+      image.src = entry.dataUrl;
+    }
+    return () => { cancelled = true; };
+  }, [rasterPlan, rasterImages]);
+
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
@@ -99,6 +124,27 @@ export const GraphicStudioView: React.FC = () => {
         ctx.beginPath(); ctx.ellipse(layer.x + layer.width / 2, layer.y + layer.height / 2, layer.width / 2, layer.height / 2, 0, 0, Math.PI * 2);
         if (layer.fill) { ctx.fillStyle = layer.fill; ctx.fill(); }
         if (layer.stroke) { ctx.strokeStyle = layer.stroke; ctx.lineWidth = layer.strokeWidth || 1; ctx.stroke(); }
+      } else if (layer.type === 'raster') {
+        const entry = rasterByLayer.get(layer.id);
+        const image = entry?.state === 'ready' ? rasterImages[entry.dataUrl] : undefined;
+        if (image) {
+          ctx.drawImage(image, layer.x, layer.y, layer.width, layer.height);
+        } else if (entry?.state === 'unresolved') {
+          // A lost source and a transparent image look identical as an empty area, so the loss is
+          // marked on the canvas. A source that is merely still decoding draws nothing and comes
+          // back on the next frame, which is why only the unresolved case is marked.
+          ctx.save();
+          ctx.setLineDash([6, 4]);
+          ctx.strokeStyle = 'rgba(251, 191, 36, 0.9)';
+          ctx.lineWidth = 2;
+          ctx.strokeRect(layer.x + 1, layer.y + 1, Math.max(layer.width - 2, 0), Math.max(layer.height - 2, 0));
+          ctx.setLineDash([]);
+          ctx.fillStyle = 'rgba(251, 191, 36, 0.9)';
+          ctx.font = '12px monospace';
+          ctx.textBaseline = 'top';
+          ctx.fillText(`MISSING SOURCE: ${entry.reason}`, layer.x + 8, layer.y + 8);
+          ctx.restore();
+        }
       } else if (layer.type === 'text') {
         ctx.fillStyle = layer.fill || '#ffffff';
         ctx.font = `${layer.fontStyle || 'normal'} ${layer.fontWeight || 400} ${layer.fontSize || 16}px ${layer.fontFamily || 'monospace'}`;
@@ -121,7 +167,7 @@ export const GraphicStudioView: React.FC = () => {
     for(const guide of smartGuides){ctx.save();ctx.strokeStyle='#f472b6';ctx.lineWidth=1;ctx.setLineDash([3,3]);ctx.beginPath();if(guide.axis==='x'){ctx.moveTo(guide.value,0);ctx.lineTo(guide.value,canvas.height);}else{ctx.moveTo(0,guide.value);ctx.lineTo(canvas.width,guide.value);}ctx.stroke();ctx.restore();}
     const groupBounds=selectedLayerIds.length>1?getGraphicSelectionBounds(documentData,selectedLayerIds):null;
     if(groupBounds){ctx.save();ctx.strokeStyle='#38bdf8';ctx.lineWidth=1.5;ctx.setLineDash([6,4]);ctx.strokeRect(groupBounds.left,groupBounds.top,groupBounds.width,groupBounds.height);ctx.setLineDash([]);ctx.fillStyle='#e2e8f0';ctx.strokeStyle='#0284c7';for(const [hx,hy] of [[groupBounds.left,groupBounds.top],[groupBounds.centerX,groupBounds.top],[groupBounds.right,groupBounds.top],[groupBounds.right,groupBounds.centerY],[groupBounds.right,groupBounds.bottom],[groupBounds.centerX,groupBounds.bottom],[groupBounds.left,groupBounds.bottom],[groupBounds.left,groupBounds.centerY]]){ctx.fillRect(hx-5,hy-5,10,10);ctx.strokeRect(hx-5,hy-5,10,10);}ctx.restore();}
-  }, [documentData, selectedLayerIds, smartGuides, penMode, activePenLayerId, penPreviewPoint, nodeEditMode, hoveredSegment, selectedPathPointId]);
+  }, [documentData, selectedLayerIds, smartGuides, penMode, activePenLayerId, penPreviewPoint, nodeEditMode, hoveredSegment, selectedPathPointId, rasterByLayer, rasterImages]);
 
   const updateSelectedLayer = (updates: Partial<GraphicLayer>) => {
     if (!selectedLayerId) return;

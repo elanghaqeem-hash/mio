@@ -37,6 +37,10 @@ const SIGNATURES: ImageSignature[] = [
 export const sniffImageMediaType = (bytes: Uint8Array): string | null =>
   SIGNATURES.find((signature) => signature.matches(bytes))?.mediaType ?? null;
 
+/** The formats a layer source may claim. Import only ever records one of these, but a document can
+ * be edited by hand, so anything that builds an image source from a document checks against it. */
+export const RASTER_LAYER_MEDIA_TYPES: readonly string[] = SIGNATURES.map((signature) => signature.mediaType);
+
 /**
  * SVG is refused rather than simply unrecognised. It is a document format that can carry script and
  * external references, so accepting it as a layer source would put active content into a poster
