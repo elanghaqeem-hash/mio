@@ -145,6 +145,36 @@ export function resolveCreativeAssetPayload(
 export interface StaleAssetReference { assetId: string; projectAssetId: string; problem: string; referencedBy: string[] }
 
 /**
+ * Whether the project store can be trusted to answer what it holds.
+ *
+ * This distinction is load-bearing. ProjectManager starts with an empty runtime project and only
+ * fills it when initialize() resolves, so auditing before that would report every project-backed
+ * reference as missing and tell the user their pixels are gone when the project has merely not
+ * loaded. Worse, initialize() sets initialized = true on its failure path too, keeping the empty
+ * project: there the payload may well exist on disk and simply be unreachable, so "the project no
+ * longer holds it" would be wrong where "this cannot be verified" is right.
+ */
+export type ProjectStoreReadiness = 'READY' | 'NOT_INITIALIZED' | 'UNAVAILABLE';
+
+export type WorkspaceAssetAudit =
+  | { checked: true; reason: null; stale: StaleAssetReference[] }
+  | { checked: false; reason: Exclude<ProjectStoreReadiness, 'READY'>; stale: StaleAssetReference[] };
+
+/**
+ * Audits a workspace on open, and declines to conclude anything while the store cannot answer.
+ * An empty `stale` with `checked: false` means "not examined", never "nothing wrong": a caller that
+ * reads only `stale.length` would turn an unavailable store into a clean bill of health.
+ */
+export function auditWorkspaceAssets(
+  document: CreativeDocument,
+  readiness: ProjectStoreReadiness,
+  store: ProjectAssetStore = projectManagerAssetStore,
+): WorkspaceAssetAudit {
+  if (readiness !== 'READY') return { checked: false, reason: readiness, stale: [] };
+  return { checked: true, reason: null, stale: auditProjectAssetReferences(document, store) };
+}
+
+/**
  * Lists the project-backed references this document cannot resolve. A document can be perfectly
  * valid and still hold these: validation checks that a node's asset exists in the document, never
  * that the project still holds the payload behind it.

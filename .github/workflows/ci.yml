@@ -113,6 +113,9 @@ jobs:
       - name: Project asset bridge regression
         run: node --import tsx scripts/benchmarks/mio-project-asset-bridge-check.ts
 
+      - name: Workspace asset audit regression
+        run: node --import tsx scripts/benchmarks/mio-workspace-asset-audit-check.ts
+
       - name: Lint
         run: npm run lint
 
