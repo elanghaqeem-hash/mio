@@ -160,6 +160,42 @@ export type WorkspaceAssetAudit =
   | { checked: true; reason: null; stale: StaleAssetReference[] }
   | { checked: false; reason: Exclude<ProjectStoreReadiness, 'READY'>; stale: StaleAssetReference[] };
 
+export interface AssetAuditNotice { tone: 'missing' | 'unverified'; headline: string; detail: string }
+
+/**
+ * What to put in front of the operator, or null for nothing.
+ *
+ * Two of the four cases are silent, and they are silent for different reasons:
+ *
+ * - A checked, clean audit has nothing to say.
+ * - NOT_INITIALIZED is transient. The project is still loading and the hook re-audits when it
+ *   arrives, so a banner here would appear and vanish within a moment of opening. Showing nothing
+ *   does mean a clean workspace and a still-loading one look alike for that moment, which is the
+ *   cost of not flashing a scary message at every open; UNAVAILABLE, which does not resolve on its
+ *   own, is the case that must always be visible.
+ *
+ * Returning a description rather than JSX keeps every rule above verifiable without a renderer.
+ */
+export function describeAssetAudit(audit: WorkspaceAssetAudit | undefined): AssetAuditNotice | null {
+  if (!audit) return null;
+  if (!audit.checked) {
+    if (audit.reason !== 'UNAVAILABLE') return null;
+    return {
+      tone: 'unverified',
+      headline: 'Layer sources could not be verified',
+      // Says what is unknown, and explicitly does not claim a loss.
+      detail: 'The project store is unavailable, so Mio cannot tell whether this document\'s layer sources are still present. Nothing is reported as lost.',
+    };
+  }
+  if (audit.stale.length === 0) return null;
+  const names = audit.stale.map((entry) => entry.referencedBy.length ? `${entry.assetId} (used by ${entry.referencedBy.join(', ')})` : `${entry.assetId} (unused)`);
+  return {
+    tone: 'missing',
+    headline: `${audit.stale.length} layer source${audit.stale.length === 1 ? '' : 's'} missing from the project`,
+    detail: names.join('; '),
+  };
+}
+
 /**
  * Audits a workspace on open, and declines to conclude anything while the store cannot answer.
  * An empty `stale` with `checked: false` means "not examined", never "nothing wrong": a caller that
