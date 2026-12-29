@@ -48,6 +48,14 @@ export function verifyCalibrationReceipts(receipts: readonly CalibrationReceipt[
 /** A trusted-main-only audit log. A saved/anchored head hash is needed for tamper evidence across restarts. */
 export class NativeCalibrationEvidenceLedger {
   private readonly entries: CalibrationReceipt[] = [];
+  /** M-2.02k: when this ledger began witnessing events. Because the ledger is in-memory and
+   * does not survive a restart, it can only speak for revocations it saw itself.
+   */
+  readonly epochMs: number;
+  constructor(epochMs: number = Date.now()) {
+    if (!Number.isSafeInteger(epochMs) || epochMs < 1) throw Error('MIO_CALIBRATION_EVIDENCE_INVALID');
+    this.epochMs = epochMs;
+  }
   /** Internal only: a raw entry is never a substitute for `reviewLocalCalibration`. */
   private append(event: CalibrationAuditEvent, profile: CalibratedLocalModel,
          timestampMs: number, reviewDigest: string): CalibrationReceipt {
@@ -71,6 +79,11 @@ export class NativeCalibrationEvidenceLedger {
     profile: CalibratedLocalModel; receipt: CalibrationReceipt;
   } {
     const profile = reviewLocalCalibration(review, nowMs);
+    // M-2.02k: a dossier signed off before this ledger existed carries revocation history the
+    // ledger never witnessed. A review stays valid for up to 30 days while the ledger dies with
+    // the process, so accepting one would silently resurrect a profile revoked in an earlier
+    // session. Fail closed and require the operator to review again in this session.
+    if (review.verifiedAtMs < this.epochMs) throw Error('MIO_CALIBRATION_EVIDENCE_PREDATES_LEDGER');
     // Digest only canonical reviewed, bounded fields; no raw dossier persisted in the ledger.
     const reviewDigest = digest(JSON.stringify([profile.model, profile.workloads,
       profile.requiredFreeMemoryBytes, review.completedIndependentMemoryTests,

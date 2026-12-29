@@ -1,9 +1,11 @@
-import assert from 'node:assert/strict';
+﻿import assert from 'node:assert/strict';
 import { summarizeLocalBenchmark } from '../../electron/ipc/nativeLocalBenchmark';
 import { NativeCalibrationEvidenceLedger, verifyCalibrationReceipts,
   type CalibrationReceipt } from '../../electron/ipc/nativeCalibrationEvidence';
 import { createReviewedNativeChatService } from '../../electron/ipc/trustedCalibratedChat';
-const MiB = 1024 * 1024, now = 1780000000000;
+// `epoch` is the synthetic session start these ledgers witness from (M-2.02k); every review
+// below is signed off after it, so the session-boundary guard is satisfied rather than bypassed.
+const MiB = 1024 * 1024, now = 1780000000000, epoch = now - 2000;
 const sample = { elapsedMs: 150, freeBeforeBytes: 6*1024*MiB, freeAfterBytes: 5*1024*MiB,
   processRssBeforeBytes: 100*MiB, processRssAfterBytes: 120*MiB, success: true };
 const review = { model: 'qwen2.5:3b', workloads: ['CHAT' as const],
@@ -11,7 +13,7 @@ const review = { model: 'qwen2.5:3b', workloads: ['CHAT' as const],
   completedIndependentMemoryTests: 3, independentlyTestedFreeMemoryBytes: 3*1024*MiB,
   requiredFreeMemoryBytes: 4*1024*MiB, verifiedAtMs: now - 1000,
   operatorApproval: 'I_INDEPENDENTLY_VERIFIED_MODEL_MEMORY_AND_ACCEPT_RISK' as const };
-const audit = new NativeCalibrationEvidenceLedger();
+const audit = new NativeCalibrationEvidenceLedger(epoch);
 assert.equal(audit.verify(), true);
 assert.equal(audit.active('qwen2.5:3b'), false);
 const {profile, receipt} = audit.recordAcceptedReview(review, now);
@@ -50,13 +52,13 @@ assert.equal(audit.snapshot().length, 2);
 assert.equal(audit.snapshot()[0].model, 'qwen2.5:3b');
 
 // --- back-dated receipts are refused at append time ---
-const backdate = new NativeCalibrationEvidenceLedger();
+const backdate = new NativeCalibrationEvidenceLedger(epoch);
 const backdated = backdate.recordAcceptedReview(review, now).profile;
 assert.throws(() => backdate.revoke(backdated, now - 1), /EVIDENCE_INVALID/);
 assert.equal(backdate.snapshot().length, 1);
 
 // --- separation between profiles: revoking one model leaves the other active ---
-const multi = new NativeCalibrationEvidenceLedger();
+const multi = new NativeCalibrationEvidenceLedger(epoch);
 const first = multi.recordAcceptedReview(review, now).profile;
 const secondReview = {...review, model: 'llama3.2:1b'};
 const second = multi.recordAcceptedReview(secondReview, now + 1).profile;
@@ -69,7 +71,7 @@ assert.equal(multi.lastRevocationMs('llama3.2:1b'), null);
 assert.equal(multi.verify(), true);
 
 // --- bounded at 128 receipts ---
-const bounded = new NativeCalibrationEvidenceLedger();
+const bounded = new NativeCalibrationEvidenceLedger(epoch);
 for (let i = 0; i < 64; i += 1) {
   const at = now + i;
   const accepted = bounded.recordAcceptedReview({...review, verifiedAtMs: at - 1000}, at).profile;
@@ -81,7 +83,7 @@ assert.throws(() => bounded.recordAcceptedReview({...review, verifiedAtMs: now +
 assert.equal(bounded.snapshot().length, 128, '129th receipt must not be stored');
 
 // --- trusted seam: acceptance is recorded, and a stale dossier cannot resurrect a revoked model ---
-const seamLedger = new NativeCalibrationEvidenceLedger();
+const seamLedger = new NativeCalibrationEvidenceLedger(epoch);
 const seamOpts = {
   nowMs: now, timeoutMs: 1000,
   hardware: () => ({totalMemoryBytes: 12*1024*MiB, freeMemoryBytes: 6*1024*MiB, logicalCpuCount: 8}),

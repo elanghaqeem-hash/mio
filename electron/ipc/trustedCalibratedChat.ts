@@ -13,15 +13,21 @@ import type { NativeCalibrationEvidenceLedger } from './nativeCalibrationEvidenc
 export function createReviewedNativeChatService(
  review:LocalCalibrationReview,
  opts?:{transport?:typeof fetch;timeoutMs?:number;hardware?:()=>LocalHardwareSnapshot;nowMs?:number;
-  evidence?:NativeCalibrationEvidenceLedger}
+  evidence?:NativeCalibrationEvidenceLedger;requireEvidence?:boolean}
 ):NativeDesktopChatService {
  const nowMs=opts?.nowMs??Date.now();
  const validated=reviewLocalCalibration(review,nowMs);
  const ledger=opts?.evidence;
+ // M-2.02k: an evidence-requiring caller must not silently fall through to the ungated path
+ // when no ledger is supplied. The standard desktop chat path passes neither option.
+ if(opts?.requireEvidence===true&&!ledger)throw Error('MIO_CALIBRATION_EVIDENCE_REQUIRED');
  if(ledger){
+  // A ledger whose chain no longer verifies cannot answer whether this model was revoked.
+  if(!ledger.verify())throw Error('MIO_CALIBRATION_EVIDENCE_INVALID');
   // A dossier signed off before the latest revocation cannot resurrect that profile.
   const revokedAtMs=ledger.lastRevocationMs(validated.model);
   if(revokedAtMs!==null&&review.verifiedAtMs<=revokedAtMs)throw Error('MIO_CALIBRATION_PROFILE_REVOKED');
+  // Also fails closed when the dossier predates the ledger's epoch (M-2.02k).
   ledger.recordAcceptedReview(review,nowMs);
  }
  return new NativeDesktopChatService(opts?.transport??fetch,opts?.timeoutMs??120000,

@@ -1,4 +1,4 @@
-/** M-2.02j: an operator revocation must reach a chat service that already captured its
+﻿/** M-2.02j: an operator revocation must reach a chat service that already captured its
  * profile. Simulated local endpoint only: no real Ollama, no durability, no authenticated
  * operator identity.
  */
@@ -9,7 +9,7 @@ import { createReviewedNativeChatService } from '../../electron/ipc/trustedCalib
 import { NativeDesktopChatService } from '../../electron/ipc/nativeLocalChat';
 import { reviewLocalCalibration } from '../../src/intelligence/model/MioLocalCalibrationGovernance';
 
-const MiB = 1024 * 1024, now = 1780000000000;
+const MiB = 1024 * 1024, now = 1780000000000, epoch = now - 2000;
 const sample = { elapsedMs: 150, freeBeforeBytes: 6 * 1024 * MiB, freeAfterBytes: 5 * 1024 * MiB,
   processRssBeforeBytes: 100 * MiB, processRssAfterBytes: 120 * MiB, success: true };
 const review = {
@@ -36,7 +36,7 @@ function localTransport(turns: string[]): typeof fetch {
 async function main(): Promise<void> {
   // --- a revocation denies the next turn of an already-running service ---
   const turns: string[] = [];
-  const ledger = new NativeCalibrationEvidenceLedger();
+  const ledger = new NativeCalibrationEvidenceLedger(epoch);
   const service = createReviewedNativeChatService(review, {
     nowMs: now, timeoutMs: 1000, hardware, transport: localTransport(turns), evidence: ledger,
   });
