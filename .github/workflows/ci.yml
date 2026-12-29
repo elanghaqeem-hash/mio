@@ -83,6 +83,9 @@ jobs:
       - name: STOP authorization precedence regression
         run: node --import tsx scripts/benchmarks/mio-stop-authorization-precedence-check.ts
 
+      - name: STOP task orchestration regression
+        run: node --import tsx scripts/benchmarks/mio-stop-task-orchestration-check.ts
+
       - name: Calibration session boundary regression
         run: node --import tsx scripts/benchmarks/mio-calibration-session-boundary-check.ts
 
