@@ -122,6 +122,9 @@ jobs:
       - name: Image asset import regression
         run: node --import tsx scripts/benchmarks/mio-image-asset-import-check.ts
 
+      - name: Raster layer render regression
+        run: node --import tsx scripts/benchmarks/mio-raster-layer-render-check.ts
+
       - name: Lint
         run: npm run lint
 
