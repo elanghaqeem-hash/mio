@@ -2,9 +2,16 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 
 const check = (ok: unknown, message: string): void => { if (!ok) throw new Error(message); };
+/** These assertions match source text, and one spans a line break. A Windows checkout has CRLF
+ * while CI on Linux has LF, so an unnormalized pattern reported a missing safety guard that was
+ * actually present. Normalizing keeps the assertion strict and makes it independent of endings.
+ */
+const readSource = (relativePath: string): string =>
+  fs.readFileSync(path.resolve(relativePath), 'utf8').replace(/\r\n/g, '\n');
+
 export async function runDesktopStopDrainTests(): Promise<{ passed: number; total: number }> {
-  const main = fs.readFileSync(path.resolve('electron/main.ts'), 'utf8');
-  const handlers = fs.readFileSync(path.resolve('electron/ipc/handlers.ts'), 'utf8');
+  const main = readSource('electron/main.ts');
+  const handlers = readSource('electron/ipc/handlers.ts');
   const tests: Array<[string, () => void]> = [
     ['IPC STOP latches mutations and clears pending approvals', () => {
       const area = handlers.slice(handlers.indexOf('handleEmergencyStop:'), handlers.indexOf('handleAuthorizeWorkspace:'));
