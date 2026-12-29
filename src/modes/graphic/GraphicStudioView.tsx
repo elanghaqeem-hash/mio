@@ -1,8 +1,9 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { ArrowDown, ArrowUp, Circle, Copy, Download, Eye, EyeOff, Lock, Palette, Square, Trash2, Type, Unlock } from 'lucide-react';
+import { ArrowDown, ArrowUp, Circle, Copy, Download, Eye, EyeOff, ImagePlus, Lock, Palette, Square, Trash2, Type, Unlock } from 'lucide-react';
 import { MioGraphicDocument, GraphicLayer } from '../../types/creative';
 import { ExportManager } from '../../project/ExportManager';
 import { exportPosterBundleFromCanvas } from '../../creative/PosterBundleExportService';
+import { prepareImageAssetImport } from '../../creative/ImageAssetImport';
 import { eventBus } from '../../core/EventBus';
 import { useCreativeStudioDocument } from '../../creative/useCreativeStudioDocument';
 import { CreativeWorkspaceToolbar } from '../../components/creative/CreativeWorkspaceToolbar';
@@ -127,6 +128,43 @@ export const GraphicStudioView: React.FC = () => {
     setDocumentData((previous) => ({ ...previous, layers: previous.layers.map((layer) => layer.id === selectedLayerId ? { ...layer, ...updates } : layer) }));
   };
 
+  /**
+   * Imports a picked image as a raster layer. The asset is registered first and the layer second:
+   * the layer carries assetId, which projects into assetReferenceIds, and the kernel rejects a
+   * reference to an asset the document does not hold yet.
+   *
+   * The layer is sized to the document rather than to the image, because nothing here decodes the
+   * file, so its real pixel dimensions are not known and are not claimed.
+   */
+  const importImageLayer = async (file: File | null | undefined): Promise<void> => {
+    if (!file) return;
+    const report = (message: string): void => { eventBus.emit('ACTIVITY_LOG', { timestamp: activityTimestamp(), message, mode: 'GRAPHIC' }); };
+    let bytes: Uint8Array;
+    try { bytes = new Uint8Array(await file.arrayBuffer()); }
+    catch (error) { report(`Could not read ${file.name}: ${error instanceof Error ? error.message : String(error)}`); return; }
+
+    const prepared = prepareImageAssetImport({ fileName: file.name, bytes, declaredType: file.type });
+    if (!prepared.ok) { report(`Image import refused for ${file.name}: ${prepared.error}`); return; }
+
+    const registered = workspace.registerAsset({ ...prepared.prepared, width: documentData.width, height: documentData.height });
+    if (!registered.ok) {
+      report(`Could not register ${file.name}: ${registered.error}${registered.orphanedProjectAssetId ? ` (project asset ${registered.orphanedProjectAssetId} was left behind)` : ''}`);
+      return;
+    }
+
+    const sequence = documentData.layers.length + 1;
+    setDocumentData((previous) => ({
+      ...previous,
+      layers: [...previous.layers, {
+        id: `layer_raster_${sequence}`, name: prepared.prepared.name, type: 'raster',
+        visible: true, locked: false, opacity: 1, x: 0, y: 0,
+        width: previous.width, height: previous.height, assetId: registered.reference.id,
+      }],
+    }));
+    const mismatch = prepared.prepared.declaredTypeMismatch;
+    report(`Imported ${prepared.prepared.name} as a ${prepared.prepared.mediaType} layer${mismatch ? ` (the file was labelled ${mismatch}; its bytes say otherwise)` : ''}`);
+  };
+
   const addLayer = (type: 'shape' | 'text', shapeType: 'rectangle' | 'circle' = 'rectangle') => {
     const sequence = documentData.layers.length + 1;
     const layer: GraphicLayer = {
@@ -185,7 +223,7 @@ export const GraphicStudioView: React.FC = () => {
       <div className="flex-1 flex flex-col p-4 overflow-hidden">
         <div className="mb-3 flex items-center justify-between rounded-xl border border-gray-800 bg-[#0d121d] p-3">
           <div className="flex items-center gap-2 text-cyan-300"><Palette size={15} /><span className="font-bold">GRAPHIC WORKSPACE // LOCAL CANVAS COMPOSITION</span><span className="text-[10px] text-amber-300">RIGHTS NOT ASSESSED</span></div>
-          <div className="flex gap-2"><button onClick={() => setSnapEnabled(value=>!value)} className={`rounded border px-2 py-1 ${snapEnabled?'border-cyan-500 text-cyan-300':'border-gray-700 text-gray-500'}`}>SNAP {snapEnabled?'ON':'OFF'}</button><button disabled={selectedLayerIds.length<2} onClick={()=>setDocumentData(previous=>alignGraphicLayers(previous,selectedLayerIds,'centerX'))} className="rounded border border-gray-700 px-2 py-1 disabled:opacity-30">Align X</button><button disabled={selectedLayerIds.length<2} onClick={()=>setDocumentData(previous=>alignGraphicLayers(previous,selectedLayerIds,'centerY'))} className="rounded border border-gray-700 px-2 py-1 disabled:opacity-30">Align Y</button><button disabled={selectedLayerIds.length<3} onClick={()=>setDocumentData(previous=>distributeGraphicLayers(previous,selectedLayerIds,'horizontal'))} className="rounded border border-gray-700 px-2 py-1 disabled:opacity-30">Distribute</button><button onClick={() => addLayer('shape', 'rectangle')} className="flex items-center gap-1 rounded border border-gray-700 bg-gray-800 px-2 py-1 text-cyan-300"><Square size={12} />Rectangle</button><button onClick={() => addLayer('shape', 'circle')} className="flex items-center gap-1 rounded border border-gray-700 bg-gray-800 px-2 py-1 text-cyan-300"><Circle size={12} />Circle</button><button onClick={() => addLayer('text')} className="flex items-center gap-1 rounded border border-gray-700 bg-gray-800 px-2 py-1 text-cyan-300"><Type size={12} />Text</button><button onClick={() => canvasRef.current && void ExportManager.exportCanvasAsPNG(canvasRef.current, 'MIO_Graphic.png')} className="flex items-center gap-1 rounded border border-cyan-700 px-2 py-1 text-cyan-300"><Download size={12} />PNG</button><button onClick={() => void exportPosterBundleFromCanvas(workspace.document, canvasRef.current, 'MIO_Poster.mioposter.json')} className="flex items-center gap-1 rounded bg-cyan-500 px-2 py-1 font-bold text-black" title="Layered bundle: reopens as this poster, with the flat appearance inside"><Download size={12} />Bundle</button></div>
+          <div className="flex gap-2"><button onClick={() => setSnapEnabled(value=>!value)} className={`rounded border px-2 py-1 ${snapEnabled?'border-cyan-500 text-cyan-300':'border-gray-700 text-gray-500'}`}>SNAP {snapEnabled?'ON':'OFF'}</button><button disabled={selectedLayerIds.length<2} onClick={()=>setDocumentData(previous=>alignGraphicLayers(previous,selectedLayerIds,'centerX'))} className="rounded border border-gray-700 px-2 py-1 disabled:opacity-30">Align X</button><button disabled={selectedLayerIds.length<2} onClick={()=>setDocumentData(previous=>alignGraphicLayers(previous,selectedLayerIds,'centerY'))} className="rounded border border-gray-700 px-2 py-1 disabled:opacity-30">Align Y</button><button disabled={selectedLayerIds.length<3} onClick={()=>setDocumentData(previous=>distributeGraphicLayers(previous,selectedLayerIds,'horizontal'))} className="rounded border border-gray-700 px-2 py-1 disabled:opacity-30">Distribute</button><button onClick={() => addLayer('shape', 'rectangle')} className="flex items-center gap-1 rounded border border-gray-700 bg-gray-800 px-2 py-1 text-cyan-300"><Square size={12} />Rectangle</button><button onClick={() => addLayer('shape', 'circle')} className="flex items-center gap-1 rounded border border-gray-700 bg-gray-800 px-2 py-1 text-cyan-300"><Circle size={12} />Circle</button><button onClick={() => addLayer('text')} className="flex items-center gap-1 rounded border border-gray-700 bg-gray-800 px-2 py-1 text-cyan-300"><Type size={12} />Text</button><label className="flex cursor-pointer items-center gap-1 rounded border border-gray-700 bg-gray-800 px-2 py-1 text-cyan-300" title="PNG, JPEG, GIF or WebP; the format is read from the file's bytes, not its name"><ImagePlus size={12} />Image<input type="file" accept="image/png,image/jpeg,image/gif,image/webp" className="hidden" onChange={(event) => { const picked = event.target.files?.[0]; event.target.value = ''; void importImageLayer(picked); }} /></label><button onClick={() => canvasRef.current && void ExportManager.exportCanvasAsPNG(canvasRef.current, 'MIO_Graphic.png')} className="flex items-center gap-1 rounded border border-cyan-700 px-2 py-1 text-cyan-300"><Download size={12} />PNG</button><button onClick={() => void exportPosterBundleFromCanvas(workspace.document, canvasRef.current, 'MIO_Poster.mioposter.json')} className="flex items-center gap-1 rounded bg-cyan-500 px-2 py-1 font-bold text-black" title="Layered bundle: reopens as this poster, with the flat appearance inside"><Download size={12} />Bundle</button></div>
         </div>
         <div className="flex-1 flex items-center justify-center overflow-auto rounded-xl border border-gray-800 bg-[#090d16] p-4"><canvas ref={canvasRef} width={documentData.width} height={documentData.height} onPointerDown={onCanvasPointerDown} onPointerMove={onCanvasPointerMove} onPointerUp={onCanvasPointerUp} onPointerCancel={onCanvasPointerUp} className="max-h-full max-w-full touch-none cursor-crosshair border border-cyan-500/20 bg-black shadow-2xl" /></div>
       </div>

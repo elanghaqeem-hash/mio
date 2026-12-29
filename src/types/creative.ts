@@ -38,7 +38,9 @@ export interface MioAnimationProject { duration:number; fps:number; tracks:Anima
 // Graphic Document Specification (.mioart)
 export interface GraphicPathPoint { id:string; x:number; y:number; inX?:number; inY?:number; outX?:number; outY?:number; nodeType?:'corner'|'smooth'; }
 export interface GraphicPath { points:GraphicPathPoint[]; closed:boolean; }
-export interface GraphicLayer { id:string; name:string; type:'vector'|'shape'|'text'|'raster'; visible:boolean; locked:boolean; opacity:number; x:number; y:number; width:number; height:number; fill?:string; stroke?:string; strokeWidth?:number; text?:string; fontSize?:number; fontFamily?:string; fontWeight?:number|string; fontStyle?:'normal'|'italic'; textAlign?:'left'|'center'|'right'; lineHeight?:number; shapeType?:'rectangle'|'circle'|'polygon'|'line'|'star'; path?:GraphicPath; rotation?:number; }
+/** `raster` was declarable from the start but had nowhere to point at its pixels; `assetId` is that
+ * link, resolved through the document's asset map rather than by embedding the image in the layer. */
+export interface GraphicLayer { id:string; name:string; type:'vector'|'shape'|'text'|'raster'; visible:boolean; locked:boolean; opacity:number; x:number; y:number; width:number; height:number; assetId?:string; fill?:string; stroke?:string; strokeWidth?:number; text?:string; fontSize?:number; fontFamily?:string; fontWeight?:number|string; fontStyle?:'normal'|'italic'; textAlign?:'left'|'center'|'right'; lineHeight?:number; shapeType?:'rectangle'|'circle'|'polygon'|'line'|'star'; path?:GraphicPath; rotation?:number; }
 export interface MioGraphicDocument { width:number; height:number; backgroundColor:string; layers:GraphicLayer[]; selectedLayerId?:string; }
 export interface DrawingPoint { x:number; y:number; pressure:number }
 export interface DrawingStroke { id:string; points:DrawingPoint[]; color:string; size:number; opacity:number; blendMode:'normal'|'multiply'|'screen'|'erase'; }

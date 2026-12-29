@@ -8,10 +8,10 @@ import { creativeAssetHandoff, type CreativeAssetHandoff } from './CreativeAsset
 import { createCreativeWorkspaceId, migrateLegacyCreativeDocument } from './CreativeDocumentFactory';
 import { CreativeDocumentKernel } from './CreativeDocumentKernel';
 import { CreativeAutosaveController, CreativeDocumentRepository } from './CreativeDocumentRepository';
-import { auditWorkspaceAssets, type ProjectStoreReadiness, type WorkspaceAssetAudit } from './ProjectAssetBridge';
+import { auditWorkspaceAssets, registerProjectBackedAsset, type ProjectBackedAssetRequest, type ProjectBackedAssetResult, type ProjectStoreReadiness, type WorkspaceAssetAudit } from './ProjectAssetBridge';
 
 export type CreativeWorkspaceStatus = 'LOADING' | 'READY' | 'DIRTY' | 'SAVED' | 'RECOVERED' | 'ERROR';
-export interface CreativeStudioWorkspace<T> { document: CreativeDocument; state: T; setState: Dispatch<SetStateAction<T>>; status: CreativeWorkspaceStatus; error: string | null; canUndo: boolean; canRedo: boolean; undo: () => void; redo: () => void; save: () => Promise<void>; assetAudit: WorkspaceAssetAudit; }
+export interface CreativeStudioWorkspace<T> { document: CreativeDocument; state: T; setState: Dispatch<SetStateAction<T>>; status: CreativeWorkspaceStatus; error: string | null; canUndo: boolean; canRedo: boolean; undo: () => void; redo: () => void; save: () => Promise<void>; assetAudit: WorkspaceAssetAudit; registerAsset: (request: ProjectBackedAssetRequest) => ProjectBackedAssetResult; }
 class CreativeStudioRuntime<T> { public readonly workspaceId: string; public readonly repository: CreativeDocumentRepository; public readonly autosave: CreativeAutosaveController; private kernelValue: CreativeDocumentKernel; private stateValue: T; public constructor(fileName: string, initialState: T) { this.workspaceId = createCreativeWorkspaceId(fileName); const initialDocument = migrateLegacyCreativeDocument(fileName, initialState, 0, this.workspaceId); this.repository = new CreativeDocumentRepository(defaultStorageProvider); this.autosave = new CreativeAutosaveController(this.repository); this.kernelValue = new CreativeDocumentKernel(initialDocument); this.stateValue = structuredClone(initialState); } public get kernel(): CreativeDocumentKernel { return this.kernelValue; } public get state(): T { return this.stateValue; } public replaceKernel(document: CreativeDocument): void { this.kernelValue = new CreativeDocumentKernel(document); } public replaceState(state: T): void { this.stateValue = state; } }
 const readLegacyState = <T>(document: CreativeDocument, fallback: T): T => { const value = document.metadata.legacyData; return value && typeof value === 'object' ? structuredClone(value) as T : fallback; };
 const modeForFile = (fileName: string): MioSystemMode | null => { const lower = fileName.toLowerCase(); if (lower.endsWith('.mio3d')) return '3D'; if (lower.endsWith('.mioanim')) return 'ANIMATION'; if (lower.endsWith('.miomotion')) return 'MOTION_2D'; if (lower.endsWith('.mioart')) return 'GRAPHIC'; if (lower.endsWith('.miodraw')) return 'DRAWING'; if (lower.endsWith('.miophoto')) return 'PHOTO'; if (lower.endsWith('.miosfx')) return 'SFX'; if (lower.endsWith('.miomusic')) return 'MUSIC'; return null; };
@@ -52,8 +52,25 @@ export const useCreativeStudioDocument = <T,>(fileName: string, initialState: T)
 
   const setState: Dispatch<SetStateAction<T>> = useCallback((update) => { try { const next = typeof update === 'function' ? (update as (previous: T) => T)(runtime.state) : update; const current = runtime.kernel.snapshot(); const snapshot = runtime.kernel.execute({ actor: 'user', command: createStudioStateCommand(current, fileName, next) }); syncSnapshot(snapshot, next, 'DIRTY'); runtime.autosave.schedule(snapshot); if (linkedAssetIdRef.current && !applyingHandoffRef.current) ProjectManager.updateAssetData(linkedAssetIdRef.current, structuredClone(next), 'USER-EDITED'); } catch (reason) { setStatus('ERROR'); setError(reason instanceof Error ? reason.message : String(reason)); } }, [fileName, runtime, syncSnapshot]);
   useEffect(() => { if (!studioMode || status === 'LOADING' || status === 'ERROR') return; const applyHandoff = (handoff: CreativeAssetHandoff) => { if (handoff.mode !== studioMode) return; const asset = ProjectManager.getProject().assets.find((candidate) => candidate.id === handoff.assetId); if (!asset || !asset.data || typeof asset.data !== 'object') return; applyingHandoffRef.current = true; linkedAssetIdRef.current = asset.id; try { setState(structuredClone(asset.data) as T); ProjectManager.markAssetOpened(asset.id, handoff.taskId); creativeAssetHandoff.consume(studioMode); eventBus.emit('ACTIVITY_LOG', { timestamp: Date.now(), message: `Loaded generated asset ${asset.name} into ${studioMode} studio`, mode: studioMode }); } finally { applyingHandoffRef.current = false; } }; const pending = creativeAssetHandoff.peek(); if (pending?.mode === studioMode) applyHandoff(pending); return eventBus.on<CreativeAssetHandoff>('CREATIVE_ASSET_READY', applyHandoff); }, [setState, status, studioMode]);
+  /**
+   * Registers a layer source without handing the kernel out. A view needs to put pixels in the
+   * document, not to execute arbitrary commands against it, so this is the whole of that authority.
+   * The caller must register the asset before adding the layer that references it: a layer carrying
+   * assetId projects into assetReferenceIds, and the kernel rejects a reference to an asset the
+   * document does not yet hold.
+   */
+  const registerAsset = useCallback((request: ProjectBackedAssetRequest): ProjectBackedAssetResult => {
+    const result = registerProjectBackedAsset(runtime.kernel, request);
+    if (result.ok) {
+      const snapshot = runtime.kernel.snapshot();
+      syncSnapshot(snapshot, runtime.state, 'DIRTY');
+      runtime.autosave.schedule(snapshot);
+    }
+    return result;
+  }, [runtime, syncSnapshot]);
+
   const undo = useCallback(() => { const snapshot = runtime.kernel.undo('user'); syncSnapshot(snapshot, runtime.state, 'DIRTY'); runtime.autosave.schedule(snapshot); if (linkedAssetIdRef.current) ProjectManager.updateAssetData(linkedAssetIdRef.current, structuredClone(runtime.state), 'USER-EDITED'); }, [runtime, syncSnapshot]);
   const redo = useCallback(() => { const snapshot = runtime.kernel.redo('user'); syncSnapshot(snapshot, runtime.state, 'DIRTY'); runtime.autosave.schedule(snapshot); if (linkedAssetIdRef.current) ProjectManager.updateAssetData(linkedAssetIdRef.current, structuredClone(runtime.state), 'USER-EDITED'); }, [runtime, syncSnapshot]);
   const save = useCallback(async () => { try { await runtime.autosave.flush(runtime.kernel.snapshot()); if (linkedAssetIdRef.current) { ProjectManager.updateAssetData(linkedAssetIdRef.current, structuredClone(runtime.state), 'USER-EDITED'); await ProjectManager.flush(); } setStatus('SAVED'); setError(null); } catch (reason) { setStatus('ERROR'); setError(reason instanceof Error ? reason.message : String(reason)); } }, [runtime]);
-  return { document, state, setState, status, error, canUndo: runtime.kernel.canUndo(), canRedo: runtime.kernel.canRedo(), undo, redo, save, assetAudit };
+  return { document, state, setState, status, error, canUndo: runtime.kernel.canUndo(), canRedo: runtime.kernel.canRedo(), undo, redo, save, assetAudit, registerAsset };
 };
