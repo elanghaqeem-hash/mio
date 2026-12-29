@@ -110,6 +110,9 @@ jobs:
       - name: Creative asset registration regression
         run: node --import tsx scripts/benchmarks/mio-creative-asset-registration-check.ts
 
+      - name: Project asset bridge regression
+        run: node --import tsx scripts/benchmarks/mio-project-asset-bridge-check.ts
+
       - name: Lint
         run: npm run lint
 
