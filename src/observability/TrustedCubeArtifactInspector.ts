@@ -29,6 +29,17 @@ export function inspectTrustedCubeArtifact(userDataRoot: string, identity: Trust
     safeDirectory(folder);
     const recordId = digest(JSON.stringify([identity.projectId, identity.taskId, identity.requestId, 'primitive_cube_v1']));
     const filename = path.join(folder, recordId + '.mio3d.json');
+    // safeDirectory covers the directories, not this file. O_NOFOLLOW is undefined on Windows and
+    // degrades to 0 there, so without this check the open follows a symlink planted in place of
+    // the artifact and inspects a file from outside the store. Same defect as read() in
+    // NodeFileCheckpointStorage. On POSIX the flag still closes the window this lstat leaves open.
+    let link: fs.Stats | undefined;
+    try {
+      link = fs.lstatSync(filename);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+    }
+    if (link && (link.isSymbolicLink() || !link.isFile())) throw Error('TRUSTED_3D_PATH_UNSAFE');
     const handle = fs.openSync(filename, fs.constants.O_RDONLY | O_NOFOLLOW);
     let raw: string;
     try {
