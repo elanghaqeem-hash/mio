@@ -101,6 +101,9 @@ jobs:
       - name: IPC surface sender and consent validation regression
         run: node --import tsx scripts/benchmarks/mio-ipc-surface-validation-check.ts
 
+      - name: AC-06 poster layer round-trip regression
+        run: node --import tsx scripts/benchmarks/mio-ac06-poster-roundtrip-check.ts
+
       - name: Lint
         run: npm run lint
 
