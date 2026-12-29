@@ -14,7 +14,7 @@ Worth recording, because it cost time to establish: **AC-01..AC-20 are not in th
 | :--- | :--- |
 | Poster with hand drawing, vector and text | **works** at the document level |
 | Change one layer | **works**, with undo |
-| Export | **no reachable implementation** |
+| Export | **reachable, but cannot complete the scenario** |
 | Reopen | **works**, validated on both save and load |
 | Check appearance | **cannot be judged here** — needs rendering and a human eye |
 
@@ -22,21 +22,27 @@ Worth recording, because it cost time to establish: **AC-01..AC-20 are not in th
 
 `CreativeDocument` (`src/types/creativeDocument.ts`) carries nodes, assets, selection and an operation log; `graphic` is the poster kind, extension `.mioart`. A poster holding a `drawing.raster` layer with stroke data, a `vector.path` layer and a `text.block` layer is valid and coherent, and `node.update` changes one layer without touching the others, advances the revision, records an operation and can be undone. `validateCreativeDocument` is strict: referential integrity, duplicate children, detached roots, cycles, unreachable nodes, selection consistency and asset references.
 
-### Export has no caller
+### Export is wired, but cannot satisfy this scenario
 
-`ExportManager` (`src/project/ExportManager.ts`) implements `export3DAsObj`, `export3DAsGltf`, `export3DAsGlb`, `exportCanvasAsPNG` and `exportAudioAsWAV`. **Nothing imports it.** The only occurrence of the name in the repository is its own class declaration.
+An earlier revision of this document claimed `ExportManager` had no caller. **That was wrong, and it is corrected here.** The search behind it used a PowerShell glob (`src/**/*.tsx`) that matches only one directory level, so it missed every file nested deeper. `ExportManager` is imported by seven studio views: `drawing`, `graphic`, `motion2d`, `music`, `photo`, `sfx` and `studio3d`. `GraphicStudioView.tsx:4` imports it and uses it from the toolbar.
 
-`CreativeRenderJob` in `src/types/creativeDocument.ts` describes an export job with `format`, `status` and `outputUri`. **Nothing constructs one.** The only occurrence is the interface declaration.
+What is actually wrong with it for AC-06 is different, and narrower:
 
-So the export step of AC-06 cannot be executed at all, by a user or by a test. `exportCanvasAsPNG` additionally takes an `HTMLCanvasElement`, so even once wired it needs the renderer and cannot be exercised headlessly.
+**It reports success before the work happens.** `exportCanvasAsPNG` requests permission, calls `canvas.toBlob(...)` with a callback, and then `return true` — the callback that receives the blob and triggers the download runs afterwards. The method therefore answers `true` without knowing whether a blob was produced or the download fired. A caller cannot distinguish a completed export from one that silently produced nothing.
 
-This is the second dead security- or capability-bearing component found in two stages, after `assertApprovedDesktopMutation` in M-1.02. Both read as finished work and are connected to nothing. Worth watching for as a pattern rather than treating each as a one-off.
+**It is DOM-bound.** It takes an `HTMLCanvasElement` and triggers a browser download, so it cannot be exercised headlessly, which is why no test covers it.
+
+**Its output cannot be reopened as a poster.** AC-06 asks to export, reopen, and check the appearance. A flat PNG discards the layer structure, so reopening it returns an image, not the poster. Nothing in the repository produces a re-openable export: `CreativeRenderJob` in `src/types/creativeDocument.ts` describes an export job with `format`, `status` and `outputUri`, and **nothing constructs one** — that claim was verified again with a properly recursive search and holds.
+
+So the export step is reachable but cannot complete the scenario as written.
 
 ### Assets cannot be registered
 
 `CreativeNode.assetReferenceIds` exists and the validator refuses any node referencing an id absent from `document.assets`. But `document.assets` is only ever initialised to `{}` by the factory and read by the validator — **no code anywhere writes to it**, and the `CreativeCommand` union has no asset operation.
 
 A hand-drawn raster layer whose pixels live as an embedded asset therefore has no supported representation: registering the asset is impossible, so such a layer cannot be persisted. The check below asserts that refusal as the behaviour that exists today, so the gap is held in place rather than described and forgotten. In the poster built here the strokes live in the layer's `properties`, which is the representation the model does support.
+
+This claim was re-verified with a recursive search after the `ExportManager` error above. Every occurrence of `document.assets` outside the factory is a read: the kernel validator, `PhotoDocumentValidation`, and `photo.layer.bindSource`, which rejects an unregistered id. `ProjectManager.addAsset` is a different store — project assets, not document assets — and does not feed this one.
 
 ## What was verified
 
@@ -63,7 +69,7 @@ Nothing in the first version of the check ever stored an invalid document and th
 
 ## What AC-06 still needs
 
-1. **An export path with a caller.** Either wire `ExportManager` to the graphic workspace and give `CreativeRenderJob` a producer, or delete both and write the export the workspace actually needs. Which of those is right is a design decision, not a defect to patch.
+1. **An export that can be reopened, and that tells the truth about whether it ran.** `ExportManager` is wired to the workspaces already; what it lacks is a result a caller can trust and an artifact that preserves the poster. Redesign chosen by the operator over patching the existing path.
 2. **Asset registration**, so a hand-drawn raster layer can reference embedded pixels.
 3. **The GUI path**, for real pointer input and for judging appearance — the same prerequisite that holds AC-07..AC-12 and the section 1 demonstration.
 
