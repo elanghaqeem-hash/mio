@@ -19,7 +19,13 @@ export async function runDesktopStopDrainTests(): Promise<{ passed: number; tota
     }],
     ['approval dialog checks STOP and workspace authority again after await', () => {
       const area = handlers.slice(handlers.indexOf('handleRequestWorkspaceMutationApproval:'), handlers.indexOf('handleExecuteWorkspaceMutation:'));
-      check(area.includes("if (desktopMutationStopped || !isAuthorizedWorkspace(value.transaction.workspaceId))"), 'late dialog approval bypasses STOP or revoked authority');
+      // Match the property, not the spelling of a local. This asserted a literal
+      // `value.transaction.workspaceId`, so renaming the local broke it while the re-check was
+      // still there. It now also requires the guard to sit AFTER the await, which the literal
+      // form never checked: a re-check before the dialog would have satisfied the old assertion.
+      const afterAwait = area.slice(area.indexOf('showMessageBox'));
+      check(/if\s*\(\s*desktopMutationStopped\s*\|\|\s*!isAuthorizedWorkspace\([^)]*workspaceId\)\s*\)/.test(afterAwait),
+        'late dialog approval bypasses STOP or revoked authority');
     }],
     ['STOP blocks remaining operations without declaring complete', () => {
       const area = handlers.slice(handlers.indexOf('const handleExecuteMutation ='), handlers.indexOf('const mutationDispatcher ='));

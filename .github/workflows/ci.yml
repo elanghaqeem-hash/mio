@@ -98,6 +98,9 @@ jobs:
       - name: Checkpoint symlink refusal regression
         run: node --import tsx scripts/benchmarks/mio-checkpoint-symlink-refusal-check.ts
 
+      - name: IPC surface sender and consent validation regression
+        run: node --import tsx scripts/benchmarks/mio-ipc-surface-validation-check.ts
+
       - name: Lint
         run: npm run lint
 
