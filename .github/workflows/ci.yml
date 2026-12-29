@@ -116,6 +116,9 @@ jobs:
       - name: Workspace asset audit regression
         run: node --import tsx scripts/benchmarks/mio-workspace-asset-audit-check.ts
 
+      - name: Asset audit notice regression
+        run: node --import tsx scripts/benchmarks/mio-asset-audit-notice-check.ts
+
       - name: Lint
         run: npm run lint
 
