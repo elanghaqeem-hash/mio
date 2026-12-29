@@ -38,6 +38,12 @@ export class MioMemoryManager {
         this.enabled = stored.enabled !== false;
         this.memories = Array.isArray(stored.memories) ? stored.memories : [];
         this.pendingCandidates = Array.isArray(stored.pendingCandidates) ? stored.pendingCandidates : [];
+      } else {
+        // No record to load. Without this, whatever was already in memory survived and was
+        // then presented as the user's memory, and the next flush wrote it into this store.
+        this.enabled = true;
+        this.memories = [];
+        this.pendingCandidates = [];
       }
       this.initialized = true;
       eventBus.emit('MEMORY_UPDATED', this.getMemories());
@@ -49,7 +55,15 @@ export class MioMemoryManager {
     }
   }
 
-  public static setStorageProvider(provider: StorageProvider): void { this.storage = provider; this.initialized = false; }
+  /** Switching stores must not carry the previous store's memory across, which is what
+   * `MemoryContextManager.setStorageProvider` already does for the project layers. The
+   * initialization error path deliberately keeps its current behaviour: clearing there and
+   * then flushing would overwrite the user's persisted memory with an empty list.
+   */
+  public static setStorageProvider(provider: StorageProvider): void {
+    this.storage = provider; this.initialized = false;
+    this.enabled = true; this.memories = []; this.pendingCandidates = [];
+  }
   public static isInitialized(): boolean { return this.initialized; }
   public static isEnabled(): boolean { return this.enabled; }
   public static setEnabled(enabled: boolean): void { this.enabled = enabled; eventBus.emit('MEMORY_UPDATED', this.getMemories()); void this.flush(); }

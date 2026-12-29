@@ -18,7 +18,12 @@ const nodeFromLegacy = (value: unknown, fallbackId: string, type: string): Creat
   const properties = safeRecord(value);
   const id = typeof properties.id === 'string' && properties.id ? properties.id : fallbackId;
   const name = typeof properties.name === 'string' && properties.name ? properties.name : id;
-  return { id, type, name, parentId: null, childIds: [], visible: properties.visible !== false, locked: properties.locked === true, properties };
+  // A legacy layer links its pixels with `assetId`. Without carrying that into assetReferenceIds,
+  // the projected node would not record the dependency at all: the asset audit would call a
+  // vanished source unused, asset.remove would not be blocked while a layer still needed it, and
+  // document validation would not notice a reference to an asset the document does not hold.
+  const assetId = typeof properties.assetId === 'string' && properties.assetId ? properties.assetId : null;
+  return { id, type, name, parentId: null, childIds: [], visible: properties.visible !== false, locked: properties.locked === true, properties, ...(assetId ? { assetReferenceIds: [assetId] } : {}) };
 };
 
 const legacyCollection = (data: Record<string, unknown>, key: string): unknown[] => Array.isArray(data[key]) ? data[key] : [];

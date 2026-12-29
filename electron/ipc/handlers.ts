@@ -34,6 +34,9 @@ const MAX_WORKSPACE_ID = 128;
 const MAX_BROWSER_URL = 2048;
 const MAX_TRAINING_JOB_ID = 256;
 const MAX_TRAINING_PATH = 4096;
+const MAX_TRANSACTION_ID = 256;
+// A transaction the user is asked to approve as a count must stay reviewable at that scale.
+const MAX_MUTATION_OPERATIONS = 512;
 
 export function setupIpcHandlers(mainWindow: BrowserWindow) {
   const workspaceSandbox = new WorkspaceSandbox();
@@ -45,6 +48,7 @@ export function setupIpcHandlers(mainWindow: BrowserWindow) {
   let desktopMutationStopped = false;
   let creativeRuntime: TrustedNodeCreativeExecutor | undefined;
   let cubeApprovalPending = false;
+  let mutationApprovalPending = false;
   const browserReadSandbox = new BrowserReadSandbox();
   const trainingJobManager = new TrainingJobManager(workspaceSandbox);
   const trainingHandoffPackager = new TrainingHandoffPackager(workspaceSandbox, trainingJobManager);
@@ -399,12 +403,26 @@ export function setupIpcHandlers(mainWindow: BrowserWindow) {
 
     handleRequestWorkspaceMutationApproval: async (_event:IpcMainInvokeEvent, request:unknown) => {
       const value=request as {transaction?:DesktopMutationTransaction};if(!value?.transaction||!validateWorkspaceId(value.transaction.workspaceId))return {success:false,error:'Invalid mutation approval request'};
-      if (!isAuthorizedWorkspace(value.transaction.workspaceId)) return {success:false,error:'Workspace authorization required'};
+      const transaction = value.transaction;
+      // Validate the whole envelope before the user is shown anything. A consent dialog raised from
+      // an unchecked payload asks the user to approve something this process has not yet understood,
+      // and reading operations.length off a non-array threw here instead of refusing cleanly.
+      if (typeof transaction.id !== 'string' || transaction.id.length === 0 || transaction.id.length > MAX_TRANSACTION_ID ||
+          !Array.isArray(transaction.operations) || transaction.operations.length === 0 ||
+          transaction.operations.length > MAX_MUTATION_OPERATIONS)
+        return {success:false,error:'Invalid mutation approval request'};
+      if (!isAuthorizedWorkspace(transaction.workspaceId)) return {success:false,error:'Workspace authorization required'};
       if (desktopMutationStopped) return {success:false,error:'MUTATION_STOP_LATCHED'};
-      const choice=await dialog.showMessageBox(mainWindow,{type:'warning',title:'Approve Mio file changes',message:`Approve ${value.transaction.operations.length} file operation(s)?`,detail:'Mio will execute only this exact workspace transaction. Approval expires in 5 minutes and can be used once.',buttons:['Cancel','Approve'],defaultId:0,cancelId:0,noLink:true});
-      if(choice.response!==1)return {success:false,cancelled:true};
-      if (desktopMutationStopped || !isAuthorizedWorkspace(value.transaction.workspaceId)) return {success:false,error:'Mutation stopped or workspace authority revoked'};
-      return {success:true,approval:mutationApprovals.issue(value.transaction)};
+      // One consent prompt at a time, as the trusted cube path already enforces for the same
+      // reason: a renderer must not be able to stack approval dialogs on the user.
+      if (mutationApprovalPending) return {success:false,error:'MUTATION_APPROVAL_ALREADY_PENDING'};
+      mutationApprovalPending = true;
+      try {
+        const choice=await dialog.showMessageBox(mainWindow,{type:'warning',title:'Approve Mio file changes',message:`Approve ${transaction.operations.length} file operation(s)?`,detail:'Mio will execute only this exact workspace transaction. Approval expires in 5 minutes and can be used once.',buttons:['Cancel','Approve'],defaultId:0,cancelId:0,noLink:true});
+        if(choice.response!==1)return {success:false,cancelled:true};
+        if (desktopMutationStopped || !isAuthorizedWorkspace(transaction.workspaceId)) return {success:false,error:'Mutation stopped or workspace authority revoked'};
+        return {success:true,approval:mutationApprovals.issue(transaction)};
+      } finally { mutationApprovalPending = false; }
     },
 
     handleInvokeApprovedMutation: (_event: IpcMainInvokeEvent, request: unknown) => mutationDispatcher.invoke(request),

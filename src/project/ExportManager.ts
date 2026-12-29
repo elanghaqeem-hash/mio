@@ -119,16 +119,20 @@ export class ExportManager {
 
     if (!authorized) return false;
 
-    canvas.toBlob((blob) => {
-      if (blob) {
-        this.triggerDownload(blob, filename);
-        eventBus.emit('ACTIVITY_LOG', {
-          timestamp: Date.now(),
-          message: `Exported graphic design as ${filename}`,
-          mode,
-        });
-      }
-    }, 'image/png');
+    // toBlob is a callback API. This used to call it and `return true` on the next line, before
+    // the callback had run, so the method answered true without knowing a blob existed or the
+    // download had been handed over. The other exporters here hand over before returning; this one
+    // now waits, and no blob means false. The returned value is still only "handed to the browser":
+    // a download cannot be confirmed from script.
+    const blob = await new Promise<Blob | null>((resolve) => { canvas.toBlob(resolve, 'image/png'); });
+    if (!blob) return false;
+
+    this.triggerDownload(blob, filename);
+    eventBus.emit('ACTIVITY_LOG', {
+      timestamp: Date.now(),
+      message: `Exported graphic design as ${filename}`,
+      mode,
+    });
 
     return true;
   }

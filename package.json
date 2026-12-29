@@ -57,6 +57,12 @@
     "vite": "^8.3.0",
     "wait-on": "^9.1.0"
   },
+  "overrides": {
+    "tar": "^8.2.3",
+    "app-builder-lib": {
+      "semver": "^7.8.6"
+    }
+  },
   "build": {
     "appId": "com.mio.v2.desktop",
     "productName": "Mio V2",

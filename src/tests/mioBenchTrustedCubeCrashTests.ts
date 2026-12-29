@@ -19,6 +19,12 @@ function fork(root: string, mode: CrashMode): number | null {
     cwd: process.cwd(), env: { ...process.env }, encoding: 'utf8', timeout: 20000,
   });
   if (child.error) throw new Error('Child fault-injection runner unavailable: ' + child.error.message);
+  // On Windows the child cannot even construct its runtime: CHECKPOINT_DURABILITY_UNSUPPORTED_WINDOWS
+  // is still closed. Report that cause instead of 'did not exit normally', which reads like a
+  // crash-handling defect. This still fails the suite, as it must until the gate is reviewed open.
+  if (child.stderr?.includes('CHECKPOINT_DURABILITY_UNSUPPORTED_WINDOWS')) {
+    throw new Error(`MIO_BENCH_BLOCKED_BY_DURABILITY_GATE: ${mode} on ${process.platform}; the Windows checkpoint gate is closed, so this fault injection cannot run here`);
+  }
   if (child.status !== 0 && child.status !== 73 && child.status !== 74) {
     console.error('MIO_BENCH_CHILD_FAILURE', JSON.stringify({ mode, platform: process.platform, status: child.status, signal: child.signal, stderr: child.stderr?.slice(-2500) }));
   }

@@ -4,9 +4,12 @@ import { eventBus } from '../../core/EventBus';
 import { CREATIVE_STUDIOS, adjacentCreativeStudio, createCreativeCopilotDraft, creativeStudioForDocumentKind, resolveCreativeShortcut, type CreativeStudioMode } from '../../creative/CreativeWorkspaceIntegration';
 import type { CreativeStudioWorkspace } from '../../creative/useCreativeStudioDocument';
 import { CreativeAssetLibrary } from './CreativeAssetLibrary';
+import { CreativeAssetAuditNotice } from './CreativeAssetAuditNotice';
 
 interface Props<T> {
-  workspace: Pick<CreativeStudioWorkspace<T>, 'document' | 'state' | 'setState' | 'status' | 'error' | 'canUndo' | 'canRedo' | 'undo' | 'redo' | 'save'>;
+  // assetAudit sits here rather than in each studio view, so every creative workspace reports a
+  // missing layer source instead of only the one that happened to be wired up.
+  workspace: Pick<CreativeStudioWorkspace<T>, 'document' | 'state' | 'setState' | 'status' | 'error' | 'canUndo' | 'canRedo' | 'undo' | 'redo' | 'save' | 'assetAudit'>;
 }
 
 export const CreativeWorkspaceToolbar = <T,>({ workspace }: Props<T>) => {
@@ -38,6 +41,8 @@ export const CreativeWorkspaceToolbar = <T,>({ workspace }: Props<T>) => {
   };
 
   return (
+    <>
+    <CreativeAssetAuditNotice audit={workspace.assetAudit} className="absolute left-1/2 top-12 z-50 w-[min(44rem,calc(100%-1rem))] -translate-x-1/2 bg-[#080d16]/95 font-mono" />
     <div className="absolute left-1/2 top-2 z-50 flex max-w-[calc(100%-1rem)] -translate-x-1/2 items-center gap-1 rounded-lg border border-cyan-500/30 bg-[#080d16]/95 px-2 py-1 font-mono text-[10px] shadow-lg shadow-black/30 backdrop-blur" role="toolbar" aria-label="Creative document controls">
       <select
         aria-label="Switch creative studio"
@@ -59,5 +64,6 @@ export const CreativeWorkspaceToolbar = <T,>({ workspace }: Props<T>) => {
         {workspace.status === 'SAVED' ? <Check size={12} aria-label="Saved" /> : workspace.status}
       </span>
     </div>
+    </>
   );
 };

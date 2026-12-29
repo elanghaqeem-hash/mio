@@ -49,8 +49,12 @@ class TaskRuntimeController {
 
   public isCancelled(taskId: string): boolean { return this.tasks.get(taskId)?.status === 'CANCELLED'; }
 
+  /** STOP blocks starting work here as well as in every caller. `resume` and `retry` already
+   * check this; `start` and `startStep` did not, so the invariant rested on each caller
+   * remembering it. Enforcing it in the runtime keeps a future caller from reopening the gap.
+   */
   public start(taskId: string): RuntimeTask | undefined {
-    const task = this.getMutable(taskId); if (!task || TERMINAL_STATES.has(task.status)) return task ? this.clone(task) : undefined;
+    const task = this.getMutable(taskId); if (!task || TERMINAL_STATES.has(task.status) || emergencyStop.isEmergencyStopped()) return task ? this.clone(task) : undefined;
     task.status = 'RUNNING'; task.startedAt ??= Date.now(); task.updatedAt = Date.now(); this.emitTaskEvent(taskId, 'STARTED'); this.publishSnapshot(); return this.clone(task);
   }
 
@@ -70,7 +74,7 @@ class TaskRuntimeController {
   }
 
   public startStep(taskId: string, stepId: string): RuntimeTask | undefined {
-    const task = this.getMutable(taskId); if (!task || TERMINAL_STATES.has(task.status) || task.status === 'PAUSED') return task ? this.clone(task) : undefined;
+    const task = this.getMutable(taskId); if (!task || TERMINAL_STATES.has(task.status) || task.status === 'PAUSED' || emergencyStop.isEmergencyStopped()) return task ? this.clone(task) : undefined;
     const stepIndex = task.steps.findIndex((item) => item.id === stepId);
     if (stepIndex < 0) { this.emitTaskEvent(taskId, 'STEP_BLOCKED', `Unknown planned step ${stepId}`); return this.clone(task); }
     const step = task.steps[stepIndex];

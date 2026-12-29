@@ -8,6 +8,7 @@ import * as crypto from 'node:crypto';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import type { MioCheckpointStorage } from './MioCheckpointPersistence';
+import { publishDirectory } from './DurableDirectoryPublication';
 
 const ID = /^[A-Za-z0-9_.:-]{1,200}$/;
 const MAX_BYTES = 256 * 1024;
@@ -33,6 +34,18 @@ export class NodeFileCheckpointStorage implements MioCheckpointStorage {
 
   async read(projectId: string): Promise<string | null> {
     const filename = this.pathname(projectId);
+    // O_NOFOLLOW does not exist on Windows: fs.constants.O_NOFOLLOW is undefined there, so the
+    // flag below degrades to 0 and the open follows links. Without this check, a symlink planted
+    // in the checkpoint directory made read() return a file from outside it. atomicWrite already
+    // guards this way. The open still carries O_NOFOLLOW, which on POSIX closes the window
+    // between this check and the open that an lstat on its own cannot.
+    let link: fs.Stats | undefined;
+    try {
+      link = fs.lstatSync(filename);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+    }
+    if (link && (link.isSymbolicLink() || !link.isFile())) fail('CHECKPOINT_STORAGE_TARGET_UNSAFE');
     let handle: number;
     try {
       handle = fs.openSync(filename, fs.constants.O_RDONLY | O_NOFOLLOW);
@@ -70,8 +83,7 @@ export class NodeFileCheckpointStorage implements MioCheckpointStorage {
       fs.closeSync(handle);
       handle = undefined;
       fs.renameSync(temp, filename);
-      const directoryHandle = fs.openSync(this.directory, fs.constants.O_RDONLY | O_NOFOLLOW);
-      try { fs.fsyncSync(directoryHandle); } finally { fs.closeSync(directoryHandle); }
+      publishDirectory(this.directory);
     } catch (error) {
       if (handle !== undefined) { try { fs.closeSync(handle); } catch { /* preserve original */ } }
       try { fs.unlinkSync(temp); } catch { /* already renamed or absent */ }
