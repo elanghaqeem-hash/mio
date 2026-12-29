@@ -31,6 +31,8 @@ jobs:
         run: node --import tsx scripts/benchmarks/windows-journal-prototype-check.ts
       - name: File identity comparison regression
         run: node scripts/benchmarks/windows-file-identity-check.mjs
+      - name: Checkpoint symlink refusal on Windows, where O_NOFOLLOW does not exist
+        run: node --import tsx scripts/benchmarks/mio-checkpoint-symlink-refusal-check.ts
       - name: Held file identity and pathname replacement diagnosis
         run: node scripts/benchmarks/windows-journal-file-id-probe.mjs
       - name: Native Windows file-ID and handle sharing probe (diagnosis only)

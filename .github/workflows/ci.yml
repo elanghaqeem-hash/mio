@@ -95,6 +95,9 @@ jobs:
       - name: Directory publication barrier regression
         run: node --import tsx scripts/benchmarks/mio-directory-publication-check.ts
 
+      - name: Checkpoint symlink refusal regression
+        run: node --import tsx scripts/benchmarks/mio-checkpoint-symlink-refusal-check.ts
+
       - name: Lint
         run: npm run lint
 
